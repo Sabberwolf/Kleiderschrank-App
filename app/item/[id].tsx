@@ -5,6 +5,7 @@ import { useCloset } from '../../src/context/ClosetContext';
 import { ItemAttributeFields } from '../../src/components/ItemAttributeFields';
 import { useAddToTrip } from '../../src/hooks/useAddToTrip';
 import { useCommitOnUnmount } from '../../src/hooks/useCommitOnUnmount';
+import { useWearDayPicker } from '../../src/hooks/useWearDayPicker';
 import { deleteImage, saveImagePermanently } from '../../src/storage/imageStorage';
 import { makeStyles, useTheme } from '../../src/theme';
 import { Button } from '../../src/ui/Button';
@@ -73,6 +74,7 @@ function ItemDetailContent({ item }: { item: ClothingItem }) {
     itemsById,
   } = useCloset();
   const addToTrip = useAddToTrip();
+  const pickWearDay = useWearDayPicker();
   const theme = useTheme();
   const styles = useStyles();
   const ui = useUi();
@@ -108,11 +110,11 @@ function ItemDetailContent({ item }: { item: ClothingItem }) {
   useCommitOnUnmount(commitTextFields);
 
   async function handleChangePhoto() {
-    const pickedUri = await promptForImage('Foto ändern');
-    if (!pickedUri) return;
+    const picked = await promptForImage('Foto ändern');
+    if (!picked) return;
     setIsChangingPhoto(true);
     try {
-      const newUri = await saveImagePermanently(pickedUri);
+      const newUri = await saveImagePermanently(picked);
       const oldUri = item.imageUri;
       updateItem(item.id, { imageUri: newUri });
       deleteImage(oldUri);
@@ -175,6 +177,23 @@ function ItemDetailContent({ item }: { item: ClothingItem }) {
         accessibilityHint={wornToday ? 'Antippen, um den Eintrag zu entfernen' : undefined}
         style={styles.wornButton}
       />
+      <View style={styles.wearLinks}>
+        <Button
+          label="Anderen Tag eintragen"
+          icon="calendar"
+          variant="ghost"
+          size="sm"
+          onPress={() => pickWearDay([item.id])}
+        />
+        <Button
+          label="Verlauf"
+          icon="time"
+          variant="ghost"
+          size="sm"
+          onPress={() => router.push('/history')}
+          accessibilityLabel="Trage-Verlauf ansehen"
+        />
+      </View>
 
       <TextField
         label="Name"
@@ -326,6 +345,12 @@ const useStyles = makeStyles((theme) => ({
   },
   wornButton: {
     marginTop: theme.spacing.md,
+  },
+  wearLinks: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    marginTop: theme.spacing.xs,
   },
   card: {
     backgroundColor: theme.colors.surface,

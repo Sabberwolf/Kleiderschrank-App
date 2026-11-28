@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Alert, Linking, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Switch, Text, View } from 'react-native';
 import Constants from 'expo-constants';
+import { File } from 'expo-file-system';
 import { router } from 'expo-router';
+import * as Sharing from 'expo-sharing';
 import { useCloset } from '../src/context/ClosetContext';
 import {
   loadAppearancePreference,
@@ -9,6 +11,14 @@ import {
   setAppearancePreference,
   type AppearancePreference,
 } from '../src/services/appearance';
+import {
+  applyRestore,
+  BackupError,
+  createBackupFile,
+  discardRestore,
+  prepareRestore,
+  type BackupSummary,
+} from '../src/services/backup';
 import {
   clearRemoveBgApiKey,
   getRemoveBgApiKey,
@@ -28,10 +38,39 @@ import { hapticSuccess, hapticWarning } from '../src/utils/haptics';
 import { LIMITS } from '../src/utils/validation';
 
 const REMOVE_BG_URL = 'https://www.remove.bg/api';
+const BACKUP_MIME_TYPES = ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'];
+
+function describeBackup(summary: BackupSummary): string {
+  const date = summary.exportedAt
+    ? new Date(summary.exportedAt).toLocaleDateString('de-DE', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      })
+    : null;
+  return (
+    `${date ? `Backup vom ${date}: ` : ''}${summary.items} Kleidungsstücke, ` +
+    `${summary.outfits} Outfits, ${summary.trips} Reisen, ${summary.wishlist} Wünsche, ` +
+    `${summary.photos} Fotos` +
+    (summary.missingPhotos > 0 ? ` (${summary.missingPhotos} Fotos fehlen im Backup)` : '') +
+    '.'
+  );
+}
 
 export default function SettingsScreen() {
-  const { items, outfits, trips, wishlist, wearLog, homeCity, setHomeCity, clearAllData } =
-    useCloset();
+  const {
+    items,
+    outfits,
+    trips,
+    wishlist,
+    wearLog,
+    homeCity,
+    setHomeCity,
+    notificationPrefs,
+    setNotificationPrefs,
+    replaceAllData,
+    clearAllData,
+  } = useCloset();
   const showToast = useToast();
   const theme = useTheme();
   const styles = useStyles();
@@ -42,6 +81,8 @@ export default function SettingsScreen() {
   const [keyError, setKeyError] = useState<string | null>(null);
   const [cityInput, setCityInput] = useState(homeCity);
   const [isClearing, setIsClearing] = useState(false);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -104,6 +145,84 @@ export default function SettingsScreen() {
     showToast(cityInput.trim() ? 'Ort gespeichert' : 'Ort entfernt');
   }
 
+  async function handleCreateBackup() {
+    if (backupStatus || restoreBusy) return;
+    setBackupStatus('Backup wird erstellt…');
+    try {
+      const { file, summary } = await createBackupFile(
+        { items, outfits, trips, wearLog, wishlist, homeCity },
+        (done, total) => setBackupStatus(`Foto ${Math.min(done + 1, total)} von ${total}…`)
+      );
+      if (!(await Sharing.isAvailableAsync())) {
+        Alert.alert('Teilen nicht möglich', 'Auf diesem Gerät lässt sich die Datei nicht weitergeben.');
+        return;
+      }
+      await Sharing.shareAsync(file.uri, {
+        mimeType: 'application/zip',
+        UTI: 'public.zip-archive',
+        dialogTitle: 'Backup sichern',
+      });
+      showToast(`Backup mit ${summary.items} Teilen und ${summary.photos} Fotos erstellt`);
+    } catch (error) {
+      Alert.alert(
+        'Backup fehlgeschlagen',
+        error instanceof BackupError ? error.message : 'Das Backup konnte nicht erstellt werden.'
+      );
+    } finally {
+      setBackupStatus(null);
+    }
+  }
+
+  async function handleRestoreBackup() {
+    if (backupStatus || restoreBusy) return;
+    let picked: File | null = null;
+    try {
+      const result = await File.pickFileAsync({ mimeTypes: BACKUP_MIME_TYPES });
+      picked = result.canceled ? null : result.result;
+    } catch {
+      Alert.alert('Fehler', 'Die Datei konnte nicht geöffnet werden.');
+      return;
+    }
+    if (!picked) return;
+
+    setRestoreBusy(true);
+    try {
+      const prepared = await prepareRestore(picked);
+      setRestoreBusy(false);
+      Alert.alert(
+        'Backup wiederherstellen?',
+        `${describeBackup(prepared.summary)}\n\nAlle aktuellen Daten und Fotos auf diesem Gerät werden dadurch ersetzt.`,
+        [
+          { text: 'Abbrechen', style: 'cancel', onPress: () => discardRestore(prepared) },
+          {
+            text: 'Ersetzen',
+            style: 'destructive',
+            onPress: async () => {
+              setRestoreBusy(true);
+              try {
+                await replaceAllData(applyRestore(prepared));
+                setCityInput(prepared.content.homeCity);
+                hapticSuccess();
+                showToast('Backup wiederhergestellt');
+              } catch {
+                Alert.alert('Fehler', 'Das Backup konnte nicht vollständig eingespielt werden.');
+              } finally {
+                setRestoreBusy(false);
+              }
+            },
+          },
+        ],
+        { cancelable: true, onDismiss: () => discardRestore(prepared) }
+      );
+    } catch (error) {
+      setRestoreBusy(false);
+      Alert.alert(
+        'Wiederherstellen nicht möglich',
+        error instanceof BackupError ? error.message : 'Die Backup-Datei konnte nicht gelesen werden.'
+      );
+    }
+  }
+
   function handleClearAll() {
     Alert.alert(
       'Alle Daten löschen?',
@@ -124,7 +243,7 @@ export default function SettingsScreen() {
                   try {
                     await clearAllData();
                     await resetAppearancePreference();
-                    showToast('Alle Daten wurden gelöscht');
+                    showToast('Alle Daten wurden gelöscht', { root: true });
                     if (router.canGoBack()) router.back();
                   } catch {
                     Alert.alert('Fehler', 'Die Daten konnten nicht vollständig gelöscht werden.');
@@ -239,6 +358,53 @@ export default function SettingsScreen() {
         )}
       </Section>
 
+      <Section title="Benachrichtigungen" icon="notifications">
+        <SwitchRow
+          label="Reise-Erinnerung"
+          detail="Am Vorabend einer Reise ans Packen erinnern"
+          value={notificationPrefs.tripReminders}
+          onChange={(tripReminders) => setNotificationPrefs({ tripReminders })}
+        />
+        <View style={styles.divider} />
+        <SwitchRow
+          label="Wäschekorb voll"
+          detail="Hinweis, sobald sich viele Teile angesammelt haben"
+          value={notificationPrefs.laundryFull}
+          onChange={(laundryFull) => setNotificationPrefs({ laundryFull })}
+        />
+      </Section>
+
+      <Section title="Backup" icon="archive">
+        <Text style={ui.muted}>
+          Deine Daten liegen nur auf diesem Gerät. Ein Backup sichert alles samt Fotos in einer
+          Datei, die du z. B. in deiner Cloud oder per AirDrop ablegen kannst. Der remove.bg-Key
+          ist nicht enthalten.
+        </Text>
+        {Platform.OS === 'web' ? (
+          <Text style={[ui.hint, styles.hintBelow]}>Im Browser nicht verfügbar.</Text>
+        ) : (
+          <View style={styles.buttonRow}>
+            <Button
+              label={backupStatus ?? 'Backup erstellen'}
+              icon="share"
+              size="sm"
+              loading={backupStatus !== null}
+              disabled={restoreBusy || items.length + wishlist.length + outfits.length === 0}
+              onPress={handleCreateBackup}
+            />
+            <Button
+              label={restoreBusy ? 'Wird gelesen…' : 'Wiederherstellen'}
+              icon="folderOpen"
+              variant="secondary"
+              size="sm"
+              loading={restoreBusy}
+              disabled={backupStatus !== null}
+              onPress={handleRestoreBackup}
+            />
+          </View>
+        )}
+      </Section>
+
       <Section title="Datenschutz" icon="shield">
         <Bullet text="Alle Daten und Fotos liegen ausschließlich auf diesem Gerät – es gibt kein Konto und keine Cloud." />
         <Bullet text="Für Wettervorhersagen werden nur Ortsnamen und Reisedaten an Open-Meteo gesendet." />
@@ -292,6 +458,36 @@ function Section({
   );
 }
 
+function SwitchRow({
+  label,
+  detail,
+  value,
+  onChange,
+}: {
+  label: string;
+  detail: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
+  return (
+    <View style={styles.switchRow}>
+      <View style={styles.switchText}>
+        <Text style={styles.switchLabel}>{label}</Text>
+        <Text style={ui.hint}>{detail}</Text>
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        trackColor={{ true: theme.colors.primary, false: theme.colors.border }}
+        accessibilityLabel={label}
+      />
+    </View>
+  );
+}
+
 function Bullet({ text }: { text: string }) {
   const theme = useTheme();
   const styles = useStyles();
@@ -320,6 +516,24 @@ const useStyles = makeStyles((theme) => ({
   },
   hintBelow: {
     marginTop: theme.spacing.sm,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+    minHeight: 56,
+  },
+  switchText: {
+    flex: 1,
+  },
+  switchLabel: {
+    fontSize: theme.font.body,
+    fontWeight: '600',
+    color: theme.colors.text,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: theme.colors.border,
   },
   inlineButton: {
     alignSelf: 'flex-start',

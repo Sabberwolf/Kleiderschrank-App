@@ -1,7 +1,7 @@
 import { CATEGORIES } from '../data/categories';
 import { COLOR_PALETTE } from '../data/colors';
 import { STYLES } from '../data/styles';
-import { SUBCATEGORIES } from '../data/subcategories';
+import { isKnownSubcategory } from '../data/subcategories';
 import type {
   ClothingCategory,
   ClothingItem,
@@ -96,11 +96,9 @@ export function readLegacyPackedItemIds(raw: unknown): string[] {
 export function sanitizeItems(raw: unknown): ClothingItem[] {
   return sanitizeList<ClothingItem>(raw, (entry, id) => {
     const category = asCategory(entry.category) ?? 'oberteil';
-    const subcategory =
-      typeof entry.subcategory === 'string' &&
-      SUBCATEGORIES[category].some((s) => s.id === entry.subcategory)
-        ? entry.subcategory
-        : undefined;
+    const subcategory = isKnownSubcategory(category, entry.subcategory)
+      ? entry.subcategory
+      : undefined;
     const colorIds = Array.isArray(entry.colorIds)
       ? [...new Set(entry.colorIds.filter((c): c is string => COLOR_IDS.has(c as string)))]
       : [];

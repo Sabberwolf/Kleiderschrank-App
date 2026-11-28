@@ -30,10 +30,10 @@ import {
   setWriteErrorListener,
 } from '../storage/closetStorage';
 import { deleteAllImages, deleteImage, deleteOrphanedImages } from '../storage/imageStorage';
-import { repairReferences } from '../storage/sanitize';
+import { repairReferences, type ClosetData } from '../storage/sanitize';
 import { createId } from '../utils/id';
 import { getPackedItemIds } from '../utils/packing';
-import { getPackReminderDate, toISODate } from '../utils/tripUtils';
+import { getPackReminderDate, parseISODate, toISODate } from '../utils/tripUtils';
 import { cleanText, isISODate, LIMITS } from '../utils/validation';
 import { buildWearIndex, findWearEntryForDay, type ItemWearInfo } from '../utils/wearStats';
 import {
@@ -44,6 +44,13 @@ import {
   scheduleNotificationAt,
   sendImmediateNotification,
 } from '../services/notifications';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  loadNotificationPrefs,
+  resetNotificationPrefs,
+  saveNotificationPrefs,
+  type NotificationPrefs,
+} from '../services/preferences';
 import { clearRemoveBgApiKey } from '../services/settings';
 
 const LAUNDRY_FULL_THRESHOLD = 8;
@@ -82,6 +89,8 @@ interface ClosetContextValue {
   /** Trage-Statistik je Kleidungsstück, einmal pro Datenänderung berechnet. */
   wearIndex: Map<string, ItemWearInfo>;
   addItem: (item: NewClothingItem) => string;
+  /** Legt mehrere Teile in einem Schritt an (Schnell-Erfassung). */
+  addItems: (items: NewClothingItem[]) => string[];
   updateItem: (id: string, changes: Partial<ClothingItem>) => void;
   deleteItem: (id: string) => void;
   deleteItems: (ids: string[]) => void;
@@ -91,6 +100,7 @@ interface ClosetContextValue {
   markItemsWashed: (ids: string[]) => void;
   addOutfit: (itemIds: string[], name?: string) => string;
   addOutfits: (newOutfitsData: { itemIds: string[]; name?: string }[]) => string[];
+  updateOutfit: (id: string, changes: { name?: string; itemIds?: string[] }) => void;
   toggleFavoriteOutfit: (id: string) => void;
   deleteOutfit: (id: string) => void;
   addTrip: (trip: NewTrip) => string;
@@ -102,16 +112,23 @@ interface ClosetContextValue {
   removeItemFromTrip: (tripId: string, itemId: string) => void;
   /** Hakt Teile der Packliste als eingepackt ab bzw. nimmt den Haken zurück. */
   setItemsPacked: (tripId: string, itemIds: string[], packed: boolean) => void;
-  logWear: (itemIds: string[], outfitId?: string) => void;
+  /** Trägt einen Tragetag ein – ohne Datum für heute. Künftige Tage werden ignoriert. */
+  logWear: (itemIds: string[], outfitId?: string, dateISO?: string) => void;
   deleteWearLogEntry: (id: string) => void;
-  /** Trägt "heute getragen" ein bzw. nimmt es zurück. Gibt den neuen Zustand zurück. */
+  /** Trägt "an diesem Tag getragen" ein bzw. nimmt es zurück. Gibt den neuen Zustand zurück. */
+  toggleWornOn: (dateISO: string, itemIds: string[], outfitId?: string) => boolean;
+  /** Wie `toggleWornOn` für den heutigen Tag. */
   toggleWornToday: (itemIds: string[], outfitId?: string) => boolean;
+  notificationPrefs: NotificationPrefs;
+  setNotificationPrefs: (changes: Partial<NotificationPrefs>) => void;
   setHomeCity: (city: string) => void;
   addWishlistItem: (item: NewWishlistItem) => string;
   updateWishlistItem: (id: string, changes: Partial<WishlistItem>) => void;
   deleteWishlistItem: (id: string) => void;
   /** Verschiebt einen Wunsch in den Kleiderschrank und gibt die ID des neuen Teils zurück. */
   buyWishlistItem: (id: string) => string | null;
+  /** Ersetzt den gesamten Datenbestand (Wiederherstellen eines Backups). */
+  replaceAllData: (data: ClosetData & { homeCity: string }) => Promise<void>;
   /** Löscht unwiderruflich alle Daten, Fotos, Erinnerungen und den remove.bg-Key. */
   clearAllData: () => Promise<void>;
 }
@@ -167,6 +184,8 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
   const wishlist = usePersistedList<WishlistItem>(saveWishlist);
   const [homeCity, setHomeCityState] = useState('');
   const [status, setStatus] = useState<ClosetStatus>('loading');
+  const [notificationPrefs, setNotificationPrefsState] = useState(DEFAULT_NOTIFICATION_PREFS);
+  const notificationPrefsRef = useRef(DEFAULT_NOTIFICATION_PREFS);
 
   const previousLaundryCount = useRef<number | null>(null);
   const reminderQueue = useRef<Promise<void>>(Promise.resolve());
@@ -206,7 +225,10 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
           if (trip.packReminderNotificationId) {
             await cancelNotification(trip.packReminderNotificationId);
           }
-          setTripReminderId(tripId, await schedulePackReminder(trip));
+          setTripReminderId(
+            tripId,
+            notificationPrefsRef.current.tripReminders ? await schedulePackReminder(trip) : undefined
+          );
         })
         .catch(() => {});
     },
@@ -220,6 +242,7 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
   const restoreMissingReminders = useCallback(() => {
     reminderQueue.current = reminderQueue.current
       .then(async () => {
+        if (!notificationPrefsRef.current.tripReminders) return;
         if (!(await hasNotificationPermission())) return;
         const scheduled = await getScheduledNotificationIds();
         if (!scheduled) return;
@@ -240,6 +263,9 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
   const load = useCallback(async () => {
     setStatus('loading');
     try {
+      const prefs = await loadNotificationPrefs();
+      notificationPrefsRef.current = prefs;
+      setNotificationPrefsState(prefs);
       const data = await loadCloset();
       hydrateItems(data.items);
       hydrateOutfits(data.outfits);
@@ -336,20 +362,24 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
     [itemsRef, commitItems]
   );
 
-  const addItem = useCallback(
-    (item: NewClothingItem) => {
-      const newItem: ClothingItem = {
+  const addItems = useCallback(
+    (newItemsData: NewClothingItem[]) => {
+      const now = Date.now();
+      // Leicht versetzte Zeitstempel, damit "Neueste zuerst" die Auswahl-Reihenfolge behält.
+      const newItems: ClothingItem[] = newItemsData.map((item, index) => ({
         ...item,
         name: cleanText(item.name, LIMITS.name),
         size: cleanText(item.size, LIMITS.size) || undefined,
         id: createId(),
-        createdAt: Date.now(),
-      };
-      commitItems([newItem, ...itemsRef.current]);
-      return newItem.id;
+        createdAt: now + (newItemsData.length - 1 - index),
+      }));
+      if (newItems.length > 0) commitItems([...newItems, ...itemsRef.current]);
+      return newItems.map((item) => item.id);
     },
     [itemsRef, commitItems]
   );
+
+  const addItem = useCallback((item: NewClothingItem) => addItems([item])[0], [addItems]);
 
   const updateItem = useCallback(
     (id: string, changes: Partial<ClothingItem>) => {
@@ -436,6 +466,28 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
   const addOutfit = useCallback(
     (itemIds: string[], name?: string) => addOutfits([{ itemIds, name }])[0] ?? '',
     [addOutfits]
+  );
+
+  const updateOutfit = useCallback(
+    (id: string, changes: { name?: string; itemIds?: string[] }) => {
+      const knownItemIds = new Set(itemsRef.current.map((it) => it.id));
+      commitOutfits(
+        outfitsRef.current.map((outfit) => {
+          if (outfit.id !== id) return outfit;
+          const next = { ...outfit };
+          if ('name' in changes) next.name = cleanText(changes.name, LIMITS.name) || undefined;
+          if (changes.itemIds) {
+            const itemIds = [...new Set(changes.itemIds)].filter((itemId) =>
+              knownItemIds.has(itemId)
+            );
+            // Ein Outfit ohne Teile gibt es nicht - dann bleibt die bisherige Auswahl.
+            if (itemIds.length > 0) next.itemIds = itemIds;
+          }
+          return next;
+        })
+      );
+    },
+    [itemsRef, outfitsRef, commitOutfits]
   );
 
   const toggleFavoriteOutfit = useCallback(
@@ -548,14 +600,20 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logWear = useCallback(
-    (itemIds: string[], outfitId?: string) => {
+    (itemIds: string[], outfitId?: string, dateISO?: string) => {
       if (itemIds.length === 0) return;
+      const today = toISODate(new Date());
+      const date = dateISO ?? today;
+      if (!isISODate(date) || date > today) return;
+      // Nachgetragene Tage bekommen die Tagesmitte als Zeitpunkt. So zählen sie für
+      // "zuletzt getragen" und "seit der Wäsche" am richtigen Tag.
+      const wornAt = date === today ? Date.now() : parseISODate(date).setHours(12, 0, 0, 0);
       const newEntry: WearLogEntry = {
         id: createId(),
-        date: toISODate(new Date()),
+        date,
         itemIds: [...new Set(itemIds)],
         outfitId,
-        createdAt: Date.now(),
+        createdAt: wornAt,
       };
       commitWearLog([newEntry, ...wearLogRef.current]);
     },
@@ -567,22 +625,38 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
     [wearLogRef, commitWearLog]
   );
 
-  const toggleWornToday = useCallback(
-    (itemIds: string[], outfitId?: string) => {
-      const existing = findWearEntryForDay(
-        wearLogRef.current,
-        toISODate(new Date()),
-        itemIds,
-        outfitId
-      );
+  const toggleWornOn = useCallback(
+    (dateISO: string, itemIds: string[], outfitId?: string) => {
+      const existing = findWearEntryForDay(wearLogRef.current, dateISO, itemIds, outfitId);
       if (existing) {
         deleteWearLogEntry(existing.id);
         return false;
       }
-      logWear(itemIds, outfitId);
+      logWear(itemIds, outfitId, dateISO);
       return true;
     },
     [wearLogRef, deleteWearLogEntry, logWear]
+  );
+
+  const toggleWornToday = useCallback(
+    (itemIds: string[], outfitId?: string) =>
+      toggleWornOn(toISODate(new Date()), itemIds, outfitId),
+    [toggleWornOn]
+  );
+
+  const setNotificationPrefs = useCallback(
+    (changes: Partial<NotificationPrefs>) => {
+      const previous = notificationPrefsRef.current;
+      const next = { ...previous, ...changes };
+      notificationPrefsRef.current = next;
+      setNotificationPrefsState(next);
+      saveNotificationPrefs(next);
+      if (next.tripReminders !== previous.tripReminders) {
+        // Ein- wie Ausschalten läuft über dieselbe Stelle: Sie plant neu oder entfernt nur.
+        for (const trip of tripsRef.current) refreshTripReminder(trip.id);
+      }
+    },
+    [tripsRef, refreshTripReminder]
   );
 
   const setHomeCity = useCallback((city: string) => {
@@ -647,11 +721,34 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
     [wishlistRef, commitWishlist, addItem]
   );
 
+  const replaceAllData = useCallback(
+    async (data: ClosetData & { homeCity: string }) => {
+      await cancelAllNotifications();
+      const repaired = repairReferences(data);
+      commitItems(repaired.items);
+      commitOutfits(repaired.outfits);
+      // Erinnerungs-IDs eines anderen Geräts/Stands sind hier wertlos.
+      commitTrips(repaired.trips.map((t) => ({ ...t, packReminderNotificationId: undefined })));
+      commitWearLog(repaired.wearLog);
+      commitWishlist(repaired.wishlist);
+      const city = cleanText(data.homeCity, LIMITS.city);
+      setHomeCityState(city);
+      saveHomeCity(city);
+      // Kein "Korb ist voll"-Hinweis nur weil ein Backup eingespielt wurde.
+      previousLaundryCount.current = repaired.items.filter((it) => it.inLaundry).length;
+      restoreMissingReminders();
+    },
+    [commitItems, commitOutfits, commitTrips, commitWearLog, commitWishlist, restoreMissingReminders]
+  );
+
   const clearAllData = useCallback(async () => {
     await cancelAllNotifications();
     await clearStoredCloset();
     deleteAllImages();
     await clearRemoveBgApiKey();
+    await resetNotificationPrefs();
+    notificationPrefsRef.current = DEFAULT_NOTIFICATION_PREFS;
+    setNotificationPrefsState(DEFAULT_NOTIFICATION_PREFS);
     hydrateItems([]);
     hydrateOutfits([]);
     hydrateTrips([]);
@@ -683,6 +780,7 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
     const previous = previousLaundryCount.current;
     previousLaundryCount.current = laundryCount;
     if (
+      notificationPrefsRef.current.laundryFull &&
       previous !== null &&
       previous < LAUNDRY_FULL_THRESHOLD &&
       laundryCount >= LAUNDRY_FULL_THRESHOLD
@@ -712,6 +810,7 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       packedItemIds,
       wearIndex,
       addItem,
+      addItems,
       updateItem,
       deleteItem,
       deleteItems,
@@ -720,6 +819,7 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       markItemsWashed,
       addOutfit,
       addOutfits,
+      updateOutfit,
       toggleFavoriteOutfit,
       deleteOutfit,
       addTrip,
@@ -730,12 +830,16 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       setItemsPacked,
       logWear,
       deleteWearLogEntry,
+      toggleWornOn,
       toggleWornToday,
+      notificationPrefs,
+      setNotificationPrefs,
       setHomeCity,
       addWishlistItem,
       updateWishlistItem,
       deleteWishlistItem,
       buyWishlistItem,
+      replaceAllData,
       clearAllData,
     }),
     [
@@ -754,6 +858,7 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       packedItemIds,
       wearIndex,
       addItem,
+      addItems,
       updateItem,
       deleteItem,
       deleteItems,
@@ -762,6 +867,7 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       markItemsWashed,
       addOutfit,
       addOutfits,
+      updateOutfit,
       toggleFavoriteOutfit,
       deleteOutfit,
       addTrip,
@@ -772,12 +878,16 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       setItemsPacked,
       logWear,
       deleteWearLogEntry,
+      toggleWornOn,
       toggleWornToday,
+      notificationPrefs,
+      setNotificationPrefs,
       setHomeCity,
       addWishlistItem,
       updateWishlistItem,
       deleteWishlistItem,
       buyWishlistItem,
+      replaceAllData,
       clearAllData,
     ]
   );

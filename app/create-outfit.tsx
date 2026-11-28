@@ -1,10 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, ScrollView, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useCloset } from '../src/context/ClosetContext';
 import { CATEGORIES } from '../src/data/categories';
 import { COLOR_PALETTE } from '../src/data/colors';
-import { getSubcategories } from '../src/data/subcategories';
+import { getSubcategoriesInUse } from '../src/data/subcategories';
 import { ClothingCard } from '../src/components/ClothingCard';
 import { CategoryChip } from '../src/components/CategoryChip';
 import { ColorSwatch } from '../src/components/ColorSwatch';
@@ -20,11 +20,14 @@ import { LIMITS } from '../src/utils/validation';
 import type { ClothingCategory, ClothingItem } from '../src/types';
 
 export default function CreateOutfitScreen() {
-  const { visibleItems, itemsById, addOutfit } = useCloset();
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { items, itemsById, outfitsById, addOutfit, updateOutfit } = useCloset();
   const styles = useStyles();
   const ui = useUi();
-  const [name, setName] = useState('');
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // Mit `id` wird ein bestehendes Outfit bearbeitet, sonst ein neues angelegt.
+  const editing = typeof id === 'string' ? outfitsById.get(id) : undefined;
+  const [name, setName] = useState(editing?.name ?? '');
+  const [selectedIds, setSelectedIds] = useState<string[]>(editing?.itemIds ?? []);
   const [activeCategory, setActiveCategory] = useState<ClothingCategory | 'alle'>('alle');
   const [activeSubcategory, setActiveSubcategory] = useState<string | null>(null);
   const [activeColorId, setActiveColorId] = useState<string | null>(null);
@@ -42,13 +45,13 @@ export default function CreateOutfitScreen() {
   }, []);
 
   const filtered = useMemo(() => {
-    return visibleItems.filter((item) => {
+    return items.filter((item) => {
       if (activeCategory !== 'alle' && item.category !== activeCategory) return false;
       if (activeSubcategory && item.subcategory !== activeSubcategory) return false;
       if (activeColorId && !item.colorIds.includes(activeColorId)) return false;
       return true;
     });
-  }, [visibleItems, activeCategory, activeSubcategory, activeColorId]);
+  }, [items, activeCategory, activeSubcategory, activeColorId]);
 
   // Über alle Teile auflösen, damit die Vorschau stabil bleibt, auch wenn ein gewähltes
   // Teil zwischenzeitlich in die Wäsche wandert oder gelöscht wird.
@@ -63,10 +66,12 @@ export default function CreateOutfitScreen() {
 
   function handleSave() {
     if (selectedCount === 0) return;
-    addOutfit(
-      selectedItems.map((it) => it.id),
-      name
-    );
+    const itemIds = selectedItems.map((it) => it.id);
+    if (editing) {
+      updateOutfit(editing.id, { name, itemIds });
+    } else {
+      addOutfit(itemIds, name);
+    }
     hapticSuccess();
     router.back();
   }
@@ -85,13 +90,13 @@ export default function CreateOutfitScreen() {
     [ui, selectedIds, toggleSelected]
   );
 
-  if (visibleItems.length === 0) {
+  if (items.length === 0) {
     return (
       <View style={ui.screen}>
         <EmptyState
           icon="shirtOutline"
           title="Keine Kleidung verfügbar"
-          description="Für ein Outfit brauchst du Kleidungsstücke, die nicht in der Wäsche liegen."
+          description="Für ein Outfit brauchst du zuerst ein paar Kleidungsstücke im Schrank."
           actionLabel="Kleidungsstück hinzufügen"
           onAction={() => router.replace('/add-item')}
         />
@@ -101,6 +106,7 @@ export default function CreateOutfitScreen() {
 
   return (
     <View style={ui.screen}>
+      <Stack.Screen options={{ title: editing ? 'Outfit bearbeiten' : 'Outfit erstellen' }} />
       <FlatList
         data={filtered}
         keyExtractor={(item) => item.id}
@@ -151,13 +157,13 @@ export default function CreateOutfitScreen() {
               ))}
             </ScrollView>
 
-            {activeCategory !== 'alle' && getSubcategories(activeCategory).length > 0 && (
+            {activeCategory !== 'alle' && (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
               >
-                {getSubcategories(activeCategory).map((sub) => (
+                {getSubcategoriesInUse(activeCategory, items).map((sub) => (
                   <CategoryChip
                     key={sub.id}
                     label={sub.label}
@@ -201,7 +207,9 @@ export default function CreateOutfitScreen() {
         <Button
           label={
             selectedCount > 0
-              ? `Outfit speichern (${selectedCount} Teil${selectedCount === 1 ? '' : 'e'})`
+              ? `${editing ? 'Änderungen' : 'Outfit'} speichern (${selectedCount} Teil${
+                  selectedCount === 1 ? '' : 'e'
+                })`
               : 'Wähle mindestens ein Teil aus'
           }
           onPress={handleSave}

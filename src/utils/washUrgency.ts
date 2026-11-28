@@ -15,6 +15,7 @@ const THRESHOLDS: Partial<Record<ClothingCategory, Threshold>> = {
   hose: { yellow: 3, red: 5 },
   jacke: { yellow: 6, red: 10 },
   accessoire: { yellow: 10, red: 20 },
+  unterwaesche: { yellow: 1, red: 1 },
 };
 
 /**
@@ -26,6 +27,8 @@ const SUBCATEGORY_THRESHOLDS: Record<string, Threshold> = {
   hoodie: { yellow: 3, red: 5 },
   jeans: { yellow: 5, red: 8 },
   strickjacke: { yellow: 4, red: 7 },
+  schlafanzug: { yellow: 3, red: 5 },
+  bademode: { yellow: 2, red: 3 },
 };
 
 export function getWearsSinceWash(item: ClothingItem, wearLog: WearLogEntry[]): number {

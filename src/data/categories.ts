@@ -15,6 +15,7 @@ export const CATEGORIES: CategoryDef[] = [
   { id: 'jacke', label: 'Jacke', icon: 'jacket' },
   { id: 'schuhe', label: 'Schuhe', icon: 'shoe' },
   { id: 'accessoire', label: 'Accessoire', icon: 'bag' },
+  { id: 'unterwaesche', label: 'Unterwäsche', icon: 'sock' },
 ];
 
 export function getCategoryById(id: ClothingCategory): CategoryDef {

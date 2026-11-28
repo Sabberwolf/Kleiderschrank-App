@@ -6,14 +6,15 @@ ohne Account und ohne Cloud-Backend.
 
 ## Features
 
-- **Kleiderschrank** — Kleidungsstücke mit Foto, Kategorie, Art, Farben, Größe und Stil-Tags anlegen. Suche (auch nach Farbe und Stil), Sortierung, Filter und Mehrfachauswahl. Jede Karte hat ein Menü (⋯) mit allen Aktionen; Wischen nach links und langes Drücken sind Abkürzungen dafür.
-- **Outfits** — eigene Outfits und Vorschläge in getrennten Ansichten. Der regelbasierte Generator berücksichtigt Wetter von morgen, Temperatur, Farben, Kategorien und Stil-Konflikte. Outfits lassen sich als Favorit markieren und als „heute getragen“ eintragen (ein zweiter Tipp nimmt den Eintrag zurück).
+- **Kleiderschrank** — Kleidungsstücke mit Foto, Kategorie, Art (auch eigene, frei benannte Arten), Farben, Größe und Stil-Tags anlegen. Für viele Teile gibt es die Schnell-Erfassung: mehrere Fotos auf einmal auswählen, je Foto nur die Kategorie antippen, Details später ergänzen. Suche (auch nach Farbe und Stil), Sortierung, Filter und Mehrfachauswahl. Jede Karte hat ein Menü (⋯) mit allen Aktionen; Wischen nach links und langes Drücken sind Abkürzungen dafür.
+- **Outfits** — eigene Outfits und Vorschläge in getrennten Ansichten. Der regelbasierte Generator berücksichtigt Wetter von morgen, Temperatur, Farben, Kategorien und Stil-Konflikte. Outfits lassen sich bearbeiten, als Favorit markieren und als „heute getragen“ eintragen (ein zweiter Tipp nimmt den Eintrag zurück). Vergessene Tage lassen sich nachtragen; der Trage-Verlauf zeigt alle Einträge.
 - **Wäsche** — Teile in den Wäschekorb legen (mit „Rückgängig“). Ein dezenter Tropfen auf der Karte zeigt anhand von Schwellwerten je Kategorie und Art, was gewaschen werden sollte. „Alles gewaschen“ leert den Korb in einem Schritt. Dazu eine Referenzseite mit gezeichneten Pflegesymbolen.
 - **Urlaub** — Reisen mit Zeitraum und Ziel anlegen, inklusive Wettervorhersage (Open-Meteo) und Outfit-Vorschlägen. Jede Reise hat ihre eigene Packliste zum Abhaken: Sie füllt sich aus den geplanten Outfits und lässt sich um einzelne Teile ergänzen.
 - **Wunschliste** — Wunsch-Kleidungsstücke mit Foto, Preis und Shop-Link sammeln und beim Kauf direkt in den Kleiderschrank übernehmen.
 - **Statistik** — Lieblingsstücke, meistgetragene Outfits und „Schrankhüter“, filterbar nach Jahr und Jahreszeit.
 - **Erinnerungen** — lokale Benachrichtigungen, wenn der Wäschekorb voll wird oder eine Reise bevorsteht.
-- **Einstellungen** — Darstellung (automatisch / hell / dunkel), Wetter-Ort, optionaler remove.bg-Key, Datenschutz-Übersicht und „Alle Daten löschen“.
+- **Backup** — sichert alle Daten samt Fotos in einer ZIP-Datei zum Ablegen in der Cloud oder zum Umzug auf ein neues Gerät und stellt sie wieder her.
+- **Einstellungen** — Darstellung (automatisch / hell / dunkel), Wetter-Ort, Benachrichtigungen ein/aus, optionaler remove.bg-Key, Backup, Datenschutz-Übersicht und „Alle Daten löschen“.
 - **Dark Mode** — folgt der Geräteeinstellung oder lässt sich fest wählen; alle Farbkombinationen erfüllen in beiden Modi WCAG AA.
 
 ## Tech-Stack
@@ -24,6 +25,8 @@ ohne Account und ohne Cloud-Backend.
 - `expo-secure-store` für den optionalen API-Key (Schlüsselbund / Keystore)
 - `react-native-gesture-handler` + `react-native-reanimated` für die Swipe-Gesten
 - `react-native-svg` für Icons und Pflegesymbole (keine Icon-Schriftart, keine Emojis)
+- `expo-image-manipulator` verkleinert Fotos beim Speichern (längste Kante 1600 px)
+- `fflate` + `expo-sharing` für Backup-Dateien
 - [Open-Meteo](https://open-meteo.com) für Wetterdaten (kostenlos, kein API-Key nötig)
 - [remove.bg](https://www.remove.bg/api) optional zum Freistellen der Fotos
 
@@ -58,6 +61,9 @@ auslesen. Ohne Key funktioniert die App normal weiter und speichert das Original
 - Netzwerkzugriffe gibt es nur für die Wettervorhersage (Ortsname und Reisedaten an Open-Meteo)
   und — nur mit hinterlegtem Key — für das Freistellen (Foto an remove.bg). Alle Anfragen laufen
   über HTTPS mit Zeitlimit; Antworten werden geprüft, bevor sie verwendet oder gespeichert werden.
+- Backup-Dateien werden beim Einlesen wie fremde Daten behandelt: Jeder Eintrag wird geprüft, es
+  werden nur Fotos mit unverdächtigen Dateinamen entpackt, und bestehende Daten werden erst nach
+  ausdrücklicher Bestätigung ersetzt. Der remove.bg-Key ist nie Teil eines Backups.
 - Gespeicherte Daten werden beim Laden validiert. Beschädigte Daten führen nicht zum Absturz;
   die Rohdaten werden als Sicherung aufbewahrt, statt überschrieben zu werden.
 - Fotos werden über Dateinamen statt absoluter Pfade referenziert, damit sie App-Updates
@@ -79,7 +85,8 @@ npm run icons       # Icon-Daten neu erzeugen (nach Änderungen in scripts/gener
 ```
 
 Die Tests decken Eingabe-Validierung, das Bereinigen und Umstellen gespeicherter Daten,
-Speichern/Laden, Bild-Verweise, Packlisten, Reise- und Trage-Logik sowie den Outfit-Generator ab.
+Speichern/Laden, Bild-Verweise, Backup und Wiederherstellen (auch mit präparierten Dateien),
+Packlisten, eigene Arten, Reise- und Trage-Logik sowie den Outfit-Generator ab.
 
 ### Farben und Icons
 

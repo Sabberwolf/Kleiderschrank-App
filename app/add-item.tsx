@@ -12,7 +12,7 @@ import { Icon } from '../src/ui/Icon';
 import { PhotoPicker } from '../src/ui/PhotoPicker';
 import { TextField } from '../src/ui/TextField';
 import { hapticSuccess } from '../src/utils/haptics';
-import { promptForImage } from '../src/utils/imagePicker';
+import { promptForImage, type PickedImage } from '../src/utils/imagePicker';
 import { LIMITS } from '../src/utils/validation';
 import type { ClothingCategory, ClothingStyle } from '../src/types';
 
@@ -20,7 +20,7 @@ export default function AddItemScreen() {
   const { addItem } = useCloset();
   const theme = useTheme();
   const styles = useStyles();
-  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [image, setImage] = useState<PickedImage | null>(null);
   const [name, setName] = useState('');
   const [category, setCategory] = useState<ClothingCategory>('oberteil');
   const [subcategory, setSubcategory] = useState<string | undefined>(undefined);
@@ -41,13 +41,13 @@ export default function AddItemScreen() {
   }, []);
 
   async function choosePhoto() {
-    const uri = await promptForImage();
-    if (uri) setImageUri(uri);
+    const picked = await promptForImage();
+    if (picked) setImage(picked);
   }
 
   async function handleSave() {
     if (isSaving) return;
-    if (!imageUri) {
+    if (!image) {
       Alert.alert('Foto fehlt', 'Bitte füge zuerst ein Foto des Kleidungsstücks hinzu.', [
         { text: 'Abbrechen', style: 'cancel' },
         { text: 'Foto hinzufügen', onPress: choosePhoto },
@@ -56,7 +56,7 @@ export default function AddItemScreen() {
     }
     setIsSaving(true);
     try {
-      const permanentUri = await saveImagePermanently(imageUri);
+      const permanentUri = await saveImagePermanently(image);
       addItem({
         name,
         imageUri: permanentUri,
@@ -80,7 +80,7 @@ export default function AddItemScreen() {
 
   return (
     <FormScroll>
-      <PhotoPicker imageUri={imageUri} onPress={choosePhoto} busy={isSaving} />
+      <PhotoPicker imageUri={image?.uri ?? null} onPress={choosePhoto} busy={isSaving} />
       {removesBackground && (
         <View style={styles.notice}>
           <Icon name="cut" size={16} color={theme.colors.textMuted} />

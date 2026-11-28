@@ -1,8 +1,16 @@
-import { Text, View } from 'react-native';
+import { useState } from 'react';
+import { Text, TextInput, View } from 'react-native';
+import { useCloset } from '../context/ClosetContext';
 import { CATEGORIES } from '../data/categories';
 import { COLOR_PALETTE } from '../data/colors';
 import { STYLES } from '../data/styles';
-import { getSubcategories } from '../data/subcategories';
+import {
+  CUSTOM_SUBCATEGORY_MAX_LENGTH,
+  getSubcategoriesInUse,
+  toSubcategoryId,
+} from '../data/subcategories';
+import { makeStyles, useTheme } from '../theme';
+import { Button } from '../ui/Button';
 import { useUi } from '../ui/styles';
 import type { ClothingCategory, ClothingStyle } from '../types';
 import { CategoryChip } from './CategoryChip';
@@ -28,14 +36,27 @@ export function ItemAttributeFields({
   category,
   subcategory,
   colorIds,
-  styles,
+  styles: styleTags,
   onChangeCategory,
   onChangeSubcategory,
   onChangeColors,
   onChangeStyles,
 }: Props) {
+  const { items } = useCloset();
+  const theme = useTheme();
+  const styles = useStyles();
   const ui = useUi();
-  const subcategories = getSubcategories(category);
+  const [addingCustom, setAddingCustom] = useState(false);
+  const [customLabel, setCustomLabel] = useState('');
+  // Vorgegebene Arten plus eigene, die schon bei anderen Teilen dieser Kategorie vorkommen.
+  const subcategories = getSubcategoriesInUse(category, items, subcategory);
+
+  function confirmCustom() {
+    const id = toSubcategoryId(category, customLabel);
+    if (id) onChangeSubcategory(id);
+    setCustomLabel('');
+    setAddingCustom(false);
+  }
 
   return (
     <>
@@ -48,26 +69,65 @@ export function ItemAttributeFields({
             icon={cat.icon}
             selected={category === cat.id}
             onPress={() => {
-              if (cat.id !== category) onChangeCategory(cat.id);
+              if (cat.id !== category) {
+                setAddingCustom(false);
+                onChangeCategory(cat.id);
+              }
             }}
           />
         ))}
       </View>
 
-      {subcategories.length > 0 && (
-        <>
-          <Text style={ui.label}>Art (optional)</Text>
-          <View style={ui.chipRow}>
-            {subcategories.map((sub) => (
-              <CategoryChip
-                key={sub.id}
-                label={sub.label}
-                selected={subcategory === sub.id}
-                onPress={() => onChangeSubcategory(subcategory === sub.id ? undefined : sub.id)}
-              />
-            ))}
-          </View>
-        </>
+      <Text style={ui.label}>Art (optional)</Text>
+      <View style={ui.chipRow}>
+        {subcategories.map((sub) => (
+          <CategoryChip
+            key={sub.id}
+            label={sub.label}
+            selected={subcategory === sub.id}
+            onPress={() => onChangeSubcategory(subcategory === sub.id ? undefined : sub.id)}
+          />
+        ))}
+        {!addingCustom && (
+          <CategoryChip
+            label="Eigene Art"
+            icon="add"
+            selected={false}
+            onPress={() => setAddingCustom(true)}
+          />
+        )}
+      </View>
+      {addingCustom && (
+        <View style={styles.customRow}>
+          <TextInput
+            style={styles.customInput}
+            value={customLabel}
+            onChangeText={setCustomLabel}
+            placeholder="z. B. Sport-Top"
+            placeholderTextColor={theme.colors.textMuted}
+            keyboardAppearance={theme.dark ? 'dark' : 'light'}
+            accessibilityLabel="Eigene Art"
+            maxLength={CUSTOM_SUBCATEGORY_MAX_LENGTH}
+            autoFocus
+            returnKeyType="done"
+            onSubmitEditing={confirmCustom}
+          />
+          <Button
+            label="Übernehmen"
+            size="sm"
+            onPress={confirmCustom}
+            disabled={customLabel.trim().length === 0}
+          />
+          <Button
+            label="Abbrechen"
+            variant="ghost"
+            size="sm"
+            onPress={() => {
+              setCustomLabel('');
+              setAddingCustom(false);
+            }}
+          />
+        </View>
       )}
 
       <Text style={ui.label}>Farbe(n)</Text>
@@ -89,11 +149,33 @@ export function ItemAttributeFields({
             key={style.id}
             label={style.label}
             icon={style.icon}
-            selected={styles.includes(style.id)}
-            onPress={() => onChangeStyles(toggle(styles, style.id))}
+            selected={styleTags.includes(style.id)}
+            onPress={() => onChangeStyles(toggle(styleTags, style.id))}
           />
         ))}
       </View>
     </>
   );
 }
+
+const useStyles = makeStyles((theme) => ({
+  customRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    marginBottom: theme.spacing.xs,
+  },
+  customInput: {
+    flexGrow: 1,
+    flexBasis: 140,
+    minHeight: 44,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.sm,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingHorizontal: theme.spacing.md,
+    fontSize: theme.font.body,
+    color: theme.colors.text,
+  },
+}));

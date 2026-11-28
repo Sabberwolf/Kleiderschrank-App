@@ -5,7 +5,8 @@ export type ClothingCategory =
   | 'rock'
   | 'jacke'
   | 'schuhe'
-  | 'accessoire';
+  | 'accessoire'
+  | 'unterwaesche';
 
 export type ClothingStyle = 'schick' | 'schlicht' | 'sportlich' | 'elegant';
 

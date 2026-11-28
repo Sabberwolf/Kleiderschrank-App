@@ -12,7 +12,7 @@ import { PhotoPicker } from '../src/ui/PhotoPicker';
 import { useUi } from '../src/ui/styles';
 import { TextField } from '../src/ui/TextField';
 import { hapticSuccess, hapticWarning } from '../src/utils/haptics';
-import { promptForImage } from '../src/utils/imagePicker';
+import { promptForImage, type PickedImage } from '../src/utils/imagePicker';
 import {
   LIMITS,
   LINK_ERROR,
@@ -26,7 +26,7 @@ export default function AddWishlistItemScreen() {
   const { addWishlistItem } = useCloset();
   const styles = useStyles();
   const ui = useUi();
-  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [image, setImage] = useState<PickedImage | null>(null);
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
   const [link, setLink] = useState('');
@@ -41,13 +41,13 @@ export default function AddWishlistItemScreen() {
   const linkError = normalizedLink === null ? LINK_ERROR : null;
 
   async function choosePhoto() {
-    const uri = await promptForImage();
-    if (uri) setImageUri(uri);
+    const picked = await promptForImage();
+    if (picked) setImage(picked);
   }
 
   async function handleSave() {
     if (isSaving) return;
-    if (!imageUri) {
+    if (!image) {
       Alert.alert('Foto fehlt', 'Bitte füge zuerst ein Foto deines Wunschs hinzu.', [
         { text: 'Abbrechen', style: 'cancel' },
         { text: 'Foto hinzufügen', onPress: choosePhoto },
@@ -61,7 +61,7 @@ export default function AddWishlistItemScreen() {
     }
     setIsSaving(true);
     try {
-      const permanentUri = await copyImagePermanently(imageUri);
+      const permanentUri = await copyImagePermanently(image);
       addWishlistItem({
         name,
         imageUri: permanentUri,
@@ -82,7 +82,7 @@ export default function AddWishlistItemScreen() {
 
   return (
     <FormScroll>
-      <PhotoPicker imageUri={imageUri} onPress={choosePhoto} busy={isSaving} />
+      <PhotoPicker imageUri={image?.uri ?? null} onPress={choosePhoto} busy={isSaving} />
 
       <TextField
         label="Name"

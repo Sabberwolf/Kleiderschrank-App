@@ -80,12 +80,14 @@ function AppNavigator() {
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="add-item" options={modal('Kleidungsstück hinzufügen')} />
+      <Stack.Screen name="quick-add" options={modal('Mehrere Teile hinzufügen')} />
       <Stack.Screen name="item/[id]" options={modal('Details')} />
       <Stack.Screen name="pick-items" options={modal('Kleidung auswählen')} />
       <Stack.Screen name="create-outfit" options={modal('Outfit erstellen')} />
       <Stack.Screen name="create-trip" options={modal('Reise hinzufügen')} />
       <Stack.Screen name="trip/[id]" options={modal('Reise')} />
       <Stack.Screen name="statistics" options={modal('Statistik')} />
+      <Stack.Screen name="history" options={modal('Trage-Verlauf')} />
       <Stack.Screen name="laundry-symbols" options={modal('Pflegesymbole')} />
       <Stack.Screen name="add-wishlist-item" options={modal('Wunsch hinzufügen')} />
       <Stack.Screen name="wishlist-item/[id]" options={modal('Wunsch')} />

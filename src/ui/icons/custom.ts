@@ -29,4 +29,8 @@ export const CUSTOM_ICONS = {
     'M48 384h416v24c0 18-14 32-32 32H80c-18 0-32-14-32-32z',
     'M232 256l-28 26M270 290l-28 26'
   ),
+  sock: outline(
+    'M192 48h128v196l80 96c28 34 18 84-22 104-36 18-80 8-106-22L208 340c-10-12-16-28-16-44z',
+    'M192 120h128'
+  ),
 } satisfies Record<string, IconShape[]>;

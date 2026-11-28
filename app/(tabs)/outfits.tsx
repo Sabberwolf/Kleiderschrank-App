@@ -10,9 +10,11 @@ import {
 import { OutfitItemsRow } from '../../src/components/OutfitItemsRow';
 import { TomorrowWeather } from '../../src/components/TomorrowWeather';
 import { useTomorrowWeather } from '../../src/hooks/useTomorrowWeather';
+import { useWearDayPicker } from '../../src/hooks/useWearDayPicker';
 import { hapticSelect, hapticSuccess } from '../../src/utils/haptics';
 import { toISODate } from '../../src/utils/tripUtils';
 import { makeStyles, useTheme } from '../../src/theme';
+import { showActionSheet } from '../../src/ui/ActionSheet';
 import { Button } from '../../src/ui/Button';
 import { EmptyState } from '../../src/ui/EmptyState';
 import { Fab } from '../../src/ui/Fab';
@@ -40,6 +42,7 @@ export default function OutfitsScreen() {
     isLoading,
   } = useCloset();
   const showToast = useToast();
+  const pickWearDay = useWearDayPicker();
   const theme = useTheme();
   const styles = useStyles();
   const ui = useUi();
@@ -120,6 +123,26 @@ export default function OutfitsScreen() {
     );
   }
 
+  function handleMore(outfit: Outfit) {
+    hapticSelect();
+    showActionSheet({
+      title: outfit.name || 'Outfit ohne Namen',
+      options: [
+        {
+          label: 'Bearbeiten',
+          icon: 'pencil',
+          onPress: () => router.push({ pathname: '/create-outfit', params: { id: outfit.id } }),
+        },
+        {
+          label: 'An einem anderen Tag getragen',
+          icon: 'calendar',
+          onPress: () => pickWearDay(outfit.itemIds, outfit.id),
+        },
+        { label: 'Löschen', icon: 'trash', destructive: true, onPress: () => handleDelete(outfit) },
+      ],
+    });
+  }
+
   if (isLoading) {
     return <LoadingView label="Outfits werden geladen…" />;
   }
@@ -196,13 +219,11 @@ export default function OutfitsScreen() {
                         wornToday ? 'Antippen, um den Eintrag zu entfernen' : undefined
                       }
                     />
-                    <Button
-                      label="Löschen"
-                      icon="trash"
-                      variant="dangerGhost"
-                      size="sm"
-                      onPress={() => handleDelete(outfit)}
-                      accessibilityLabel="Outfit löschen"
+                    <IconButton
+                      icon="more"
+                      filled
+                      accessibilityLabel={`Aktionen für ${outfit.name || 'Outfit ohne Namen'}`}
+                      onPress={() => handleMore(outfit)}
                     />
                   </View>
                 </View>

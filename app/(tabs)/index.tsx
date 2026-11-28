@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCloset } from '../../src/context/ClosetContext';
 import { CATEGORIES, getCategoryById } from '../../src/data/categories';
 import { COLOR_PALETTE, getColorById } from '../../src/data/colors';
-import { getSubcategories, getSubcategoryLabel } from '../../src/data/subcategories';
+import { getSubcategoriesInUse, getSubcategoryLabel } from '../../src/data/subcategories';
 import { STYLES, getStyleById } from '../../src/data/styles';
 import { ClothingCard, getItemDisplayName } from '../../src/components/ClothingCard';
 import { CategoryChip } from '../../src/components/CategoryChip';
@@ -25,6 +25,8 @@ import { useAddToTrip } from '../../src/hooks/useAddToTrip';
 import { getWashUrgencyForWears, type WashUrgency } from '../../src/utils/washUrgency';
 import { getWearInfo } from '../../src/utils/wearStats';
 import { hapticAction, hapticSelect, hapticSuccess } from '../../src/utils/haptics';
+import { pickMultipleFromLibrary } from '../../src/utils/imagePicker';
+import { setPendingPhotos } from '../../src/utils/pendingPhotos';
 import { makeStyles, shadows, useTheme } from '../../src/theme';
 import { showActionSheet } from '../../src/ui/ActionSheet';
 import { Button } from '../../src/ui/Button';
@@ -143,6 +145,7 @@ export default function ClosetScreen() {
   const [activeSubcategory, setActiveSubcategory] = useState<string | null>(null);
   const [activeColorId, setActiveColorId] = useState<string | null>(null);
   const [activeStyle, setActiveStyle] = useState<ClothingStyle | null>(null);
+  const [onlyIncomplete, setOnlyIncomplete] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOption, setSortOption] = useState<SortOption>('newest');
   const [selectMode, setSelectMode] = useState(false);
@@ -153,7 +156,39 @@ export default function ClosetScreen() {
     (activeCategory !== 'alle' ? 1 : 0) +
     (activeSubcategory ? 1 : 0) +
     (activeColorId ? 1 : 0) +
-    (activeStyle ? 1 : 0);
+    (activeStyle ? 1 : 0) +
+    (onlyIncomplete ? 1 : 0);
+
+  // Teile ohne Farbe stammen meist aus der Schnell-Erfassung und warten noch auf Details.
+  const incompleteCount = useMemo(
+    () => visibleItems.filter((item) => item.colorIds.length === 0).length,
+    [visibleItems]
+  );
+
+  function chooseHowToAdd() {
+    showActionSheet({
+      title: 'Kleidung hinzufügen',
+      options: [
+        {
+          label: 'Ein Teil mit Details',
+          detail: 'Foto aufnehmen oder auswählen und alles direkt eintragen',
+          icon: 'camera',
+          onPress: () => router.push('/add-item'),
+        },
+        {
+          label: 'Mehrere Fotos auf einmal',
+          detail: 'Schnell-Erfassung – Details später ergänzen',
+          icon: 'images',
+          onPress: async () => {
+            const picked = await pickMultipleFromLibrary();
+            if (picked.length === 0) return;
+            setPendingPhotos(picked);
+            router.push('/quick-add');
+          },
+        },
+      ],
+    });
+  }
 
   function chooseSortOption() {
     showActionSheet({
@@ -176,6 +211,7 @@ export default function ClosetScreen() {
     setActiveSubcategory(null);
     setActiveColorId(null);
     setActiveStyle(null);
+    setOnlyIncomplete(false);
   }
 
   const exitSelectMode = useCallback(() => {
@@ -278,6 +314,7 @@ export default function ClosetScreen() {
       if (activeSubcategory && item.subcategory !== activeSubcategory) return false;
       if (activeColorId && !item.colorIds.includes(activeColorId)) return false;
       if (activeStyle && !item.styles.includes(activeStyle)) return false;
+      if (onlyIncomplete && item.colorIds.length > 0) return false;
       if (query) {
         const haystack = [
           item.name,
@@ -294,7 +331,15 @@ export default function ClosetScreen() {
       }
       return true;
     });
-  }, [visibleItems, activeCategory, activeSubcategory, activeColorId, activeStyle, searchQuery]);
+  }, [
+    visibleItems,
+    activeCategory,
+    activeSubcategory,
+    activeColorId,
+    activeStyle,
+    onlyIncomplete,
+    searchQuery,
+  ]);
 
   const sorted = useMemo(() => {
     const copy = [...filtered];
@@ -506,6 +551,9 @@ export default function ClosetScreen() {
                   onRemove={() => setActiveStyle(null)}
                 />
               )}
+              {onlyIncomplete && (
+                <ActiveFilterChip label="Details fehlen" onRemove={() => setOnlyIncomplete(false)} />
+              )}
               {activeFilterCount > 1 && (
                 <Pressable
                   style={styles.resetFilterChip}
@@ -527,7 +575,7 @@ export default function ClosetScreen() {
           title="Dein Kleiderschrank ist noch leer"
           description="Fotografiere dein erstes Kleidungsstück – danach kannst du Outfits zusammenstellen, die Wäsche im Blick behalten und für Reisen packen."
           actionLabel="Kleidungsstück hinzufügen"
-          onAction={() => router.push('/add-item')}
+          onAction={chooseHowToAdd}
         />
       ) : sorted.length === 0 ? (
         isSearchingOrFiltering ? (
@@ -569,7 +617,7 @@ export default function ClosetScreen() {
         <Fab
           label="Hinzufügen"
           accessibilityLabel="Kleidungsstück hinzufügen"
-          onPress={() => router.push('/add-item')}
+          onPress={chooseHowToAdd}
         />
       )}
 
@@ -620,11 +668,11 @@ export default function ClosetScreen() {
               ))}
             </View>
 
-            {activeCategory !== 'alle' && getSubcategories(activeCategory).length > 0 && (
+            {activeCategory !== 'alle' && (
               <>
                 <Text style={ui.label}>Art</Text>
                 <View style={ui.chipRow}>
-                  {getSubcategories(activeCategory).map((sub) => (
+                  {getSubcategoriesInUse(activeCategory, items).map((sub) => (
                     <CategoryChip
                       key={sub.id}
                       label={sub.label}
@@ -666,6 +714,20 @@ export default function ClosetScreen() {
                 />
               ))}
             </View>
+
+            {(incompleteCount > 0 || onlyIncomplete) && (
+              <>
+                <Text style={ui.label}>Vollständigkeit</Text>
+                <View style={ui.chipRow}>
+                  <CategoryChip
+                    label={`Details fehlen (${incompleteCount})`}
+                    icon="pencil"
+                    selected={onlyIncomplete}
+                    onPress={() => setOnlyIncomplete((value) => !value)}
+                  />
+                </View>
+              </>
+            )}
           </ScrollView>
           <View style={[styles.modalFooter, { paddingBottom: insets.bottom + theme.spacing.md }]}>
             <Button

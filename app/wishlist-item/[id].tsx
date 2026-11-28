@@ -74,11 +74,11 @@ function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
   useCommitOnUnmount(commitFields);
 
   async function handleChangePhoto() {
-    const pickedUri = await promptForImage('Foto ändern');
-    if (!pickedUri) return;
+    const picked = await promptForImage('Foto ändern');
+    if (!picked) return;
     setIsChangingPhoto(true);
     try {
-      const newUri = await copyImagePermanently(pickedUri);
+      const newUri = await copyImagePermanently(picked);
       const oldUri = item.imageUri;
       updateWishlistItem(item.id, { imageUri: newUri });
       deleteImage(oldUri);

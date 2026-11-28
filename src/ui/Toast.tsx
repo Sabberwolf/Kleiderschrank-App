@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Pressable, Text } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { makeStyles, shadows } from '../theme';
@@ -7,21 +7,35 @@ interface ToastOptions {
   /** Beschriftung einer optionalen Aktion, z. B. "Rückgängig". */
   actionLabel?: string;
   onAction?: () => void;
+  /**
+   * Im Hauptfenster statt im gerade geöffneten Modal anzeigen – für Hinweise, nach denen
+   * das Modal sofort geschlossen wird.
+   */
+  root?: boolean;
 }
 
-type ShowToast = (message: string, options?: ToastOptions) => void;
+type ToastState = { message: string } & ToastOptions;
+type Presenter = (toast: ToastState) => void;
 
-const ToastContext = createContext<ShowToast>(() => {});
+// Wie beim Aktionsmenü gewinnt der zuletzt eingehängte Host: Ein geöffnetes Modal zeigt
+// Hinweise selbst an, sonst lägen sie unsichtbar dahinter.
+const hosts: Presenter[] = [];
 
 /** Kurze Rückmeldung am unteren Bildschirmrand, optional mit einer Aktion. */
-export function useToast(): ShowToast {
-  return useContext(ToastContext);
+export function showToast(message: string, options?: ToastOptions): void {
+  AccessibilityInfo.announceForAccessibility(message);
+  const host = options?.root ? hosts[0] : hosts[hosts.length - 1];
+  host?.({ message, ...options });
 }
 
-export function ToastProvider({ children }: { children: React.ReactNode }) {
+export function useToast(): typeof showToast {
+  return showToast;
+}
+
+export function ToastHost({ bottomOffset = 24 }: { bottomOffset?: number }) {
   const insets = useSafeAreaInsets();
   const styles = useStyles();
-  const [toast, setToast] = useState<({ message: string } & ToastOptions) | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
   const visibility = useRef(new Animated.Value(0)).current;
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -35,59 +49,63 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     );
   }, [visibility]);
 
-  const show = useCallback<ShowToast>(
-    (message, options) => {
+  useEffect(() => {
+    const presenter: Presenter = (next) => {
       if (hideTimer.current) clearTimeout(hideTimer.current);
-      setToast({ message, ...options });
+      setToast(next);
       Animated.timing(visibility, { toValue: 1, duration: 180, useNativeDriver: true }).start();
-      hideTimer.current = setTimeout(hide, options?.actionLabel ? 5000 : 2400);
-      AccessibilityInfo.announceForAccessibility(message);
-    },
-    [hide, visibility]
-  );
-
-  useEffect(
-    () => () => {
+      hideTimer.current = setTimeout(hide, next.actionLabel ? 5000 : 2400);
+    };
+    hosts.push(presenter);
+    return () => {
+      const index = hosts.indexOf(presenter);
+      if (index !== -1) hosts.splice(index, 1);
       if (hideTimer.current) clearTimeout(hideTimer.current);
-    },
-    []
-  );
+    };
+  }, [hide, visibility]);
+
+  if (!toast) return null;
 
   return (
-    <ToastContext.Provider value={show}>
-      {children}
-      {toast && (
-        <Animated.View
-          pointerEvents="box-none"
-          style={[
-            styles.toast,
-            {
-              bottom: insets.bottom + 132,
-              opacity: visibility,
-              transform: [
-                { translateY: visibility.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) },
-              ],
-            },
-          ]}
+    <Animated.View
+      pointerEvents="box-none"
+      style={[
+        styles.toast,
+        {
+          bottom: insets.bottom + bottomOffset,
+          opacity: visibility,
+          transform: [
+            { translateY: visibility.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) },
+          ],
+        },
+      ]}
+    >
+      <Text style={styles.message} numberOfLines={3}>
+        {toast.message}
+      </Text>
+      {toast.actionLabel && toast.onAction ? (
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={10}
+          onPress={() => {
+            toast.onAction?.();
+            hide();
+          }}
         >
-          <Text style={styles.message} numberOfLines={2}>
-            {toast.message}
-          </Text>
-          {toast.actionLabel && toast.onAction ? (
-            <Pressable
-              accessibilityRole="button"
-              hitSlop={10}
-              onPress={() => {
-                toast.onAction?.();
-                hide();
-              }}
-            >
-              <Text style={styles.action}>{toast.actionLabel}</Text>
-            </Pressable>
-          ) : null}
-        </Animated.View>
-      )}
-    </ToastContext.Provider>
+          <Text style={styles.action}>{toast.actionLabel}</Text>
+        </Pressable>
+      ) : null}
+    </Animated.View>
+  );
+}
+
+/** Host für das Hauptfenster – sitzt über Tab-Leiste und schwebendem Button. */
+export function ToastProvider({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      {children}
+      <ToastHost bottomOffset={132} />
+    </>
   );
 }
 
@@ -103,6 +121,7 @@ const useStyles = makeStyles((theme) => ({
     borderRadius: theme.radius.md,
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.sm + 4,
+    zIndex: 90,
     ...shadows.raised,
   },
   message: {

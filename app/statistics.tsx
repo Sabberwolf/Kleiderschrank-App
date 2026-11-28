@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Image } from 'expo-image';
 import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
 import { useCloset } from '../src/context/ClosetContext';
 import { CategoryChip } from '../src/components/CategoryChip';
 import { getItemDisplayName } from '../src/components/ClothingCard';
@@ -13,6 +14,7 @@ import {
   type StatsPeriod,
 } from '../src/utils/wearStats';
 import { makeStyles, useTheme } from '../src/theme';
+import { Button } from '../src/ui/Button';
 import { EmptyState } from '../src/ui/EmptyState';
 import { Icon, type IconName } from '../src/ui/Icon';
 import { useUi } from '../src/ui/styles';
@@ -150,6 +152,17 @@ export default function StatisticsScreen() {
         </>
       )}
 
+      {wearLog.length > 0 && (
+        <Button
+          label="Trage-Verlauf ansehen"
+          icon="time"
+          variant="secondary"
+          size="sm"
+          onPress={() => router.push('/history')}
+          style={styles.historyButton}
+        />
+      )}
+
       {unwornItems.length > 0 && filteredEntries.length > 0 && (
         <>
           <View style={[ui.iconRow, styles.sectionTitle]}>
@@ -283,6 +296,10 @@ const useStyles = makeStyles((theme) => ({
     color: theme.colors.textMuted,
   },
   empty: {
+    marginTop: theme.spacing.lg,
+  },
+  historyButton: {
+    alignSelf: 'flex-start',
     marginTop: theme.spacing.lg,
   },
   sectionTitle: {
