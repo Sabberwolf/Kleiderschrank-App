@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Image } from 'expo-image';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCloset } from '../src/context/ClosetContext';
 import { CategoryChip } from '../src/components/CategoryChip';
@@ -12,17 +12,18 @@ import {
   getYear,
   type StatsPeriod,
 } from '../src/utils/wearStats';
-import { theme } from '../src/theme';
+import { makeStyles, useTheme } from '../src/theme';
 import { EmptyState } from '../src/ui/EmptyState';
-import { ui } from '../src/ui/styles';
+import { Icon, type IconName } from '../src/ui/Icon';
+import { useUi } from '../src/ui/styles';
 import type { ClothingItem } from '../src/types';
 
-const PERIOD_OPTIONS: { id: StatsPeriod; label: string }[] = [
-  { id: 'ganzesJahr', label: '📅 Ganzes Jahr' },
-  { id: 'fruehling', label: '🌸 Frühling' },
-  { id: 'sommer', label: '☀️ Sommer' },
-  { id: 'herbst', label: '🍂 Herbst' },
-  { id: 'winter', label: '❄️ Winter' },
+const PERIOD_OPTIONS: { id: StatsPeriod; label: string; icon: IconName }[] = [
+  { id: 'ganzesJahr', label: 'Ganzes Jahr', icon: 'calendar' },
+  { id: 'fruehling', label: 'Frühling', icon: 'flower' },
+  { id: 'sommer', label: 'Sommer', icon: 'sunnyOutline' },
+  { id: 'herbst', label: 'Herbst', icon: 'leaf' },
+  { id: 'winter', label: 'Winter', icon: 'snow' },
 ];
 
 const TOP_COUNT = 10;
@@ -38,6 +39,9 @@ interface RankedRow {
 export default function StatisticsScreen() {
   const { items, itemsById, outfits, wearLog } = useCloset();
   const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
   const [period, setPeriod] = useState<StatsPeriod>('ganzesJahr');
@@ -113,6 +117,7 @@ export default function StatisticsScreen() {
           <CategoryChip
             key={opt.id}
             label={opt.label}
+            icon={opt.icon}
             selected={period === opt.id}
             onPress={() => setPeriod(opt.id)}
           />
@@ -128,16 +133,17 @@ export default function StatisticsScreen() {
       {filteredEntries.length === 0 ? (
         <EmptyState
           compact
-          icon="📊"
+          icon="stats"
           title="Noch keine Trage-Daten"
           description="Tippe bei einem Outfit oder Kleidungsstück auf „Heute getragen?“, um die Statistik zu füllen."
           style={styles.empty}
         />
       ) : (
         <>
-          <Ranking title="⭐ Lieblingsstücke" rows={topItems} />
+          <Ranking title="Lieblingsstücke" icon="star" rows={topItems} />
           <Ranking
-            title="👗 Meistgetragene Outfits"
+            title="Meistgetragene Outfits"
+            icon="sparkles"
             rows={topOutfits}
             emptyText="In diesem Zeitraum wurde kein gespeichertes Outfit als getragen markiert."
           />
@@ -146,9 +152,12 @@ export default function StatisticsScreen() {
 
       {unwornItems.length > 0 && filteredEntries.length > 0 && (
         <>
-          <Text style={[ui.sectionTitle, styles.sectionTitle]} accessibilityRole="header">
-            💤 Schrankhüter
-          </Text>
+          <View style={[ui.iconRow, styles.sectionTitle]}>
+            <Icon name="moon" size={18} color={theme.colors.primaryText} />
+            <Text style={ui.sectionTitle} accessibilityRole="header">
+              Schrankhüter
+            </Text>
+          </View>
           <Text style={[ui.hint, styles.sectionHint]}>
             In diesem Zeitraum nicht getragen – vielleicht eine Idee fürs nächste Outfit?
           </Text>
@@ -177,6 +186,7 @@ export default function StatisticsScreen() {
 }
 
 function Tile({ value, label }: { value: string; label: string }) {
+  const styles = useStyles();
   return (
     <View style={styles.tile} accessible accessibilityLabel={`${label}: ${value}`}>
       <Text style={styles.tileValue} numberOfLines={1} adjustsFontSizeToFit>
@@ -191,19 +201,27 @@ function Tile({ value, label }: { value: string; label: string }) {
 
 function Ranking({
   title,
+  icon,
   rows,
   emptyText,
 }: {
   title: string;
+  icon: IconName;
   rows: RankedRow[];
   emptyText?: string;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
   const maxCount = rows[0]?.count ?? 1;
   return (
     <>
-      <Text style={[ui.sectionTitle, styles.sectionTitle]} accessibilityRole="header">
-        {title}
-      </Text>
+      <View style={[ui.iconRow, styles.sectionTitle]}>
+        <Icon name={icon} size={18} color={theme.colors.primaryText} />
+        <Text style={ui.sectionTitle} accessibilityRole="header">
+          {title}
+        </Text>
+      </View>
       {rows.length === 0 ? (
         <Text style={ui.muted}>{emptyText ?? 'Keine Daten für diesen Zeitraum.'}</Text>
       ) : (
@@ -240,7 +258,7 @@ function Ranking({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   tiles: {
     flexDirection: 'row',
     gap: theme.spacing.sm,
@@ -257,7 +275,7 @@ const styles = StyleSheet.create({
   tileValue: {
     fontSize: theme.font.heading,
     fontWeight: '800',
-    color: theme.colors.primaryDark,
+    color: theme.colors.primaryText,
   },
   tileLabel: {
     marginTop: 2,
@@ -295,7 +313,7 @@ const styles = StyleSheet.create({
     width: 22,
     fontSize: theme.font.small,
     fontWeight: '800',
-    color: theme.colors.primaryDark,
+    color: theme.colors.primaryText,
     textAlign: 'center',
   },
   rowImage: {
@@ -322,7 +340,7 @@ const styles = StyleSheet.create({
   rowCount: {
     fontSize: 14,
     fontWeight: '800',
-    color: theme.colors.primaryDark,
+    color: theme.colors.primaryText,
   },
   barTrack: {
     height: 6,
@@ -355,4 +373,4 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: theme.colors.textMuted,
   },
-});
+}));

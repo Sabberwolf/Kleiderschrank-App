@@ -129,6 +129,50 @@ describe('loadCloset', () => {
     expect(data.hadCorruptData).toBe(false);
   });
 
+  it('zieht den früheren globalen Koffer auf die Packliste der nächsten Reise um', async () => {
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.items,
+      JSON.stringify([
+        { id: 'a', category: 'hose', packedForTrip: true },
+        { id: 'b', category: 'hose' },
+      ])
+    );
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.trips,
+      JSON.stringify([
+        { id: 'alt', name: 'Alt', startDate: '2020-01-01', endDate: '2020-01-05' },
+        { id: 'neu', name: 'Neu', startDate: '2999-01-01', endDate: '2999-01-05' },
+      ])
+    );
+    const data = await loadCloset();
+    expect(data.wasMigrated).toBe(true);
+    const upcoming = data.trips.find((t) => t.id === 'neu');
+    expect(upcoming?.packItemIds).toEqual(['a']);
+    expect(upcoming?.packedItemIds).toEqual(['a']);
+    expect(data.trips.find((t) => t.id === 'alt')?.packedItemIds).toEqual([]);
+    expect(data.items[0]).not.toHaveProperty('packedForTrip');
+  });
+
+  it('legt für den früheren Koffer eine Reise an, wenn es noch keine gibt', async () => {
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.items,
+      JSON.stringify([{ id: 'a', category: 'hose', packedForTrip: true }])
+    );
+    const data = await loadCloset();
+    expect(data.wasMigrated).toBe(true);
+    expect(data.trips).toHaveLength(1);
+    expect(data.trips[0]).toMatchObject({
+      name: 'Mein Koffer',
+      packItemIds: ['a'],
+      packedItemIds: ['a'],
+    });
+  });
+
+  it('meldet keine Umstellung, wenn nichts umzustellen ist', async () => {
+    await AsyncStorage.setItem(STORAGE_KEYS.items, JSON.stringify([{ id: 'a', category: 'hose' }]));
+    expect((await loadCloset()).wasMigrated).toBe(false);
+  });
+
   it('sichert unlesbare Daten, statt sie zu verwerfen oder abzustürzen', async () => {
     await AsyncStorage.setItem(STORAGE_KEYS.items, '{kaputt');
     await AsyncStorage.setItem(STORAGE_KEYS.outfits, JSON.stringify([{ id: 'o', itemIds: ['a'] }]));

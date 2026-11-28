@@ -1,5 +1,6 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { theme } from '../theme';
+import { Pressable, Text, View } from 'react-native';
+import { makeStyles, useTheme } from '../theme';
+import { Icon } from '../ui/Icon';
 import type { ClothingItem } from '../types';
 import { OutfitItemsRow } from './OutfitItemsRow';
 
@@ -12,6 +13,8 @@ interface Props {
 
 /** Outfit-Karte zum An- und Abwählen, z. B. für die Outfits einer Reise. */
 export function SelectableOutfitCard({ name, items, selected, onPress }: Props) {
+  const theme = useTheme();
+  const styles = useStyles();
   const hasLaundryItem = items.some((it) => it.inLaundry);
   return (
     <Pressable
@@ -26,18 +29,21 @@ export function SelectableOutfitCard({ name, items, selected, onPress }: Props) 
           {name || 'Outfit ohne Namen'}
         </Text>
         <View style={[styles.check, selected && styles.checkSelected]}>
-          {selected && <Text style={styles.checkMark}>✓</Text>}
+          {selected && <Icon name="check" size={16} color={theme.colors.onPrimary} />}
         </View>
       </View>
       {hasLaundryItem && (
-        <Text style={styles.laundryHint}>🧺 Mindestens ein Teil ist in der Wäsche</Text>
+        <View style={styles.laundryHint}>
+          <Icon name="basketOutline" size={14} color={theme.colors.dangerText} />
+          <Text style={styles.laundryHintText}>Mindestens ein Teil ist in der Wäsche</Text>
+        </View>
       )}
       <OutfitItemsRow items={items} />
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   card: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.md,
@@ -47,7 +53,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
   },
   cardSelected: {
-    borderColor: theme.colors.travel,
+    borderColor: theme.colors.travelText,
     backgroundColor: theme.colors.travelSoft,
   },
   pressed: {
@@ -79,15 +85,15 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.travel,
     backgroundColor: theme.colors.travel,
   },
-  checkMark: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
   laundryHint: {
-    fontSize: theme.font.caption,
-    fontWeight: '600',
-    color: theme.colors.danger,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     marginBottom: theme.spacing.sm,
   },
-});
+  laundryHintText: {
+    fontSize: theme.font.caption,
+    fontWeight: '600',
+    color: theme.colors.dangerText,
+  },
+}));

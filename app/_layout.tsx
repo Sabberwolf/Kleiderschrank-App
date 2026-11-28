@@ -1,11 +1,21 @@
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { router, Stack } from 'expo-router';
+import { useEffect, useMemo } from 'react';
+import { Platform, Pressable, Text, View } from 'react-native';
+import {
+  DarkTheme,
+  DefaultTheme,
+  router,
+  Stack,
+  ThemeProvider as NavigationThemeProvider,
+} from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as SystemUI from 'expo-system-ui';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ClosetProvider, useCloset } from '../src/context/ClosetContext';
+import { loadAppearancePreference } from '../src/services/appearance';
 import { configureNotificationHandler } from '../src/services/notifications';
-import { theme } from '../src/theme';
+import { makeStyles, ThemeProvider, useTheme } from '../src/theme';
+import { ActionSheetHost } from '../src/ui/ActionSheet';
 import { EmptyState } from '../src/ui/EmptyState';
 import { ToastProvider } from '../src/ui/Toast';
 
@@ -21,6 +31,7 @@ function closeModal() {
 
 /** iOS-Modals haben von sich aus keinen sichtbaren Schließen-Button. */
 function CloseButton() {
+  const styles = useStyles();
   return (
     <Pressable onPress={closeModal} hitSlop={12} accessibilityRole="button">
       <Text style={styles.closeText}>Fertig</Text>
@@ -38,6 +49,8 @@ function modal(title: string) {
 
 function AppNavigator() {
   const { status, reload } = useCloset();
+  const theme = useTheme();
+  const styles = useStyles();
 
   if (status === 'error') {
     // Bewusst kein Zugriff auf die App: Mit leeren Daten weiterzuarbeiten würde beim
@@ -45,7 +58,7 @@ function AppNavigator() {
     return (
       <View style={styles.errorScreen}>
         <EmptyState
-          icon="⚠️"
+          icon="warning"
           title="Daten konnten nicht geladen werden"
           description="Dein Kleiderschrank ist weiterhin gespeichert, konnte aber gerade nicht gelesen werden."
           actionLabel="Erneut versuchen"
@@ -73,7 +86,7 @@ function AppNavigator() {
       <Stack.Screen name="create-trip" options={modal('Reise hinzufügen')} />
       <Stack.Screen name="trip/[id]" options={modal('Reise')} />
       <Stack.Screen name="statistics" options={modal('Statistik')} />
-      <Stack.Screen name="laundry-symbols" options={modal('Wäschesymbole erklärt')} />
+      <Stack.Screen name="laundry-symbols" options={modal('Pflegesymbole')} />
       <Stack.Screen name="add-wishlist-item" options={modal('Wunsch hinzufügen')} />
       <Stack.Screen name="wishlist-item/[id]" options={modal('Wunsch')} />
       <Stack.Screen name="settings" options={modal('Einstellungen')} />
@@ -81,32 +94,68 @@ function AppNavigator() {
   );
 }
 
-export default function RootLayout() {
+/** Alles, was das aktive Farbschema kennen muss: Navigation, Statusleiste, Systemhintergrund. */
+function ThemedApp() {
+  const theme = useTheme();
+
+  useEffect(() => {
+    // Verhindert weißes Aufblitzen hinter den Screens (z. B. beim Drehen oder bei Übergängen).
+    SystemUI.setBackgroundColorAsync(theme.colors.background).catch(() => {});
+  }, [theme]);
+
+  const navigationTheme = useMemo(() => {
+    const base = theme.dark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: theme.colors.primaryText,
+        background: theme.colors.background,
+        card: theme.colors.surface,
+        text: theme.colors.text,
+        border: theme.colors.border,
+        notification: theme.colors.danger,
+      },
+    };
+  }, [theme]);
+
   return (
-    <GestureHandlerRootView style={styles.root}>
+    <NavigationThemeProvider value={navigationTheme}>
+      <StatusBar style={theme.dark ? 'light' : 'dark'} />
+      <AppNavigator />
+      <ActionSheetHost />
+    </NavigationThemeProvider>
+  );
+}
+
+export default function RootLayout() {
+  useEffect(() => {
+    loadAppearancePreference();
+  }, []);
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <ClosetProvider>
-          <ToastProvider>
-            <StatusBar style="dark" />
-            <AppNavigator />
-          </ToastProvider>
-        </ClosetProvider>
+        <ThemeProvider>
+          <ClosetProvider>
+            <ToastProvider>
+              <ThemedApp />
+            </ToastProvider>
+          </ClosetProvider>
+        </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
+const useStyles = makeStyles((theme) => ({
   errorScreen: {
     flex: 1,
     backgroundColor: theme.colors.background,
   },
   closeText: {
-    color: theme.colors.primary,
+    color: theme.colors.primaryText,
     fontSize: theme.font.title,
     fontWeight: '600',
   },
-});
+}));

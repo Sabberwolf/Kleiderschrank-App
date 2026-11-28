@@ -32,6 +32,7 @@ import {
 import { deleteAllImages, deleteImage, deleteOrphanedImages } from '../storage/imageStorage';
 import { repairReferences } from '../storage/sanitize';
 import { createId } from '../utils/id';
+import { getPackedItemIds } from '../utils/packing';
 import { getPackReminderDate, toISODate } from '../utils/tripUtils';
 import { cleanText, isISODate, LIMITS } from '../utils/validation';
 import { buildWearIndex, findWearEntryForDay, type ItemWearInfo } from '../utils/wearStats';
@@ -74,8 +75,10 @@ interface ClosetContextValue {
   reload: () => void;
   visibleItems: ClothingItem[];
   laundryItems: ClothingItem[];
-  vacationItems: ClothingItem[];
   itemsById: Map<string, ClothingItem>;
+  outfitsById: Map<string, Outfit>;
+  /** Teile, die für eine laufende oder anstehende Reise bereits im Koffer liegen. */
+  packedItemIds: ReadonlySet<string>;
   /** Trage-Statistik je Kleidungsstück, einmal pro Datenänderung berechnet. */
   wearIndex: Map<string, ItemWearInfo>;
   addItem: (item: NewClothingItem) => string;
@@ -83,12 +86,9 @@ interface ClosetContextValue {
   deleteItem: (id: string) => void;
   deleteItems: (ids: string[]) => void;
   toggleLaundry: (id: string) => void;
-  togglePacked: (id: string) => void;
   addItemsToLaundry: (ids: string[]) => void;
   /** Nimmt Teile aus der Wäsche und merkt sich den Waschzeitpunkt. */
   markItemsWashed: (ids: string[]) => void;
-  addItemsToVacation: (ids: string[]) => void;
-  unpackItems: (ids: string[]) => void;
   addOutfit: (itemIds: string[], name?: string) => string;
   addOutfits: (newOutfitsData: { itemIds: string[]; name?: string }[]) => string[];
   toggleFavoriteOutfit: (id: string) => void;
@@ -96,6 +96,12 @@ interface ClosetContextValue {
   addTrip: (trip: NewTrip) => string;
   updateTrip: (id: string, changes: Partial<Trip>) => void;
   deleteTrip: (id: string) => void;
+  /** Setzt einzelne Teile auf die Packliste einer Reise. */
+  addItemsToTrip: (tripId: string, itemIds: string[]) => void;
+  /** Nimmt ein einzeln ergänztes Teil wieder von der Packliste. */
+  removeItemFromTrip: (tripId: string, itemId: string) => void;
+  /** Hakt Teile der Packliste als eingepackt ab bzw. nimmt den Haken zurück. */
+  setItemsPacked: (tripId: string, itemIds: string[], packed: boolean) => void;
   logWear: (itemIds: string[], outfitId?: string) => void;
   deleteWearLogEntry: (id: string) => void;
   /** Trägt "heute getragen" ein bzw. nimmt es zurück. Gibt den neuen Zustand zurück. */
@@ -148,6 +154,8 @@ function normalizeTrip(trip: Trip): Trip {
     destination: cleanText(trip.destination, LIMITS.city),
     endDate,
     outfitIds: [...new Set(trip.outfitIds)],
+    packItemIds: [...new Set(trip.packItemIds)],
+    packedItemIds: [...new Set(trip.packedItemIds)],
   };
 }
 
@@ -241,6 +249,12 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       setHomeCityState(data.homeCity);
       previousLaundryCount.current = data.items.filter((it) => it.inLaundry).length;
       setStatus('ready');
+
+      if (data.wasMigrated) {
+        // Umgestellte Daten sofort sichern, damit die Umstellung nur einmal nötig ist.
+        saveItems(data.items);
+        saveTrips(data.trips);
+      }
 
       if (data.hadCorruptData) {
         Alert.alert(
@@ -397,24 +411,6 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
     [itemsRef, markItemsWashed, addItemsToLaundry]
   );
 
-  const togglePacked = useCallback(
-    (id: string) =>
-      updateItemsWhere([id], (it) => ({ ...it, packedForTrip: !it.packedForTrip })),
-    [updateItemsWhere]
-  );
-
-  const addItemsToVacation = useCallback(
-    (ids: string[]) =>
-      updateItemsWhere(ids, (it) => (it.packedForTrip ? it : { ...it, packedForTrip: true })),
-    [updateItemsWhere]
-  );
-
-  const unpackItems = useCallback(
-    (ids: string[]) =>
-      updateItemsWhere(ids, (it) => (it.packedForTrip ? { ...it, packedForTrip: false } : it)),
-    [updateItemsWhere]
-  );
-
   const addOutfits = useCallback(
     (newOutfitsData: { itemIds: string[]; name?: string }[]) => {
       const knownItemIds = new Set(itemsRef.current.map((it) => it.id));
@@ -462,6 +458,8 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
     (trip: NewTrip) => {
       const newTrip = normalizeTrip({
         ...trip,
+        packItemIds: [],
+        packedItemIds: [],
         packReminderNotificationId: undefined,
         id: createId(),
         createdAt: Date.now(),
@@ -502,6 +500,51 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       commitTrips(tripsRef.current.filter((t) => t.id !== id));
     },
     [tripsRef, commitTrips]
+  );
+
+  const updateTripLists = useCallback(
+    (tripId: string, change: (trip: Trip) => Partial<Trip>) => {
+      const knownItemIds = new Set(itemsRef.current.map((it) => it.id));
+      commitTrips(
+        tripsRef.current.map((trip) => {
+          if (trip.id !== tripId) return trip;
+          const next = { ...trip, ...change(trip) };
+          return {
+            ...next,
+            packItemIds: [...new Set(next.packItemIds)].filter((id) => knownItemIds.has(id)),
+            packedItemIds: [...new Set(next.packedItemIds)].filter((id) => knownItemIds.has(id)),
+          };
+        })
+      );
+    },
+    [itemsRef, tripsRef, commitTrips]
+  );
+
+  const addItemsToTrip = useCallback(
+    (tripId: string, itemIds: string[]) =>
+      updateTripLists(tripId, (trip) => ({ packItemIds: [...trip.packItemIds, ...itemIds] })),
+    [updateTripLists]
+  );
+
+  const removeItemFromTrip = useCallback(
+    (tripId: string, itemId: string) =>
+      updateTripLists(tripId, (trip) => ({
+        packItemIds: trip.packItemIds.filter((id) => id !== itemId),
+        packedItemIds: trip.packedItemIds.filter((id) => id !== itemId),
+      })),
+    [updateTripLists]
+  );
+
+  const setItemsPacked = useCallback(
+    (tripId: string, itemIds: string[], packed: boolean) => {
+      const affected = new Set(itemIds);
+      updateTripLists(tripId, (trip) => ({
+        packedItemIds: packed
+          ? [...trip.packedItemIds, ...itemIds]
+          : trip.packedItemIds.filter((id) => !affected.has(id)),
+      }));
+    },
+    [updateTripLists]
   );
 
   const logWear = useCallback(
@@ -597,7 +640,6 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
         colorIds: [],
         styles: [],
         inLaundry: false,
-        packedForTrip: false,
       });
       commitWishlist(wishlistRef.current.filter((it) => it.id !== id));
       return newItemId;
@@ -620,11 +662,17 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
   }, [hydrateItems, hydrateOutfits, hydrateTrips, hydrateWearLog, hydrateWishlist]);
 
   const itemList = items.value;
+  const outfitList = outfits.value;
+  const tripList = trips.value;
   const wearEntries = wearLog.value;
   const visibleItems = useMemo(() => itemList.filter((it) => !it.inLaundry), [itemList]);
   const laundryItems = useMemo(() => itemList.filter((it) => it.inLaundry), [itemList]);
-  const vacationItems = useMemo(() => itemList.filter((it) => it.packedForTrip), [itemList]);
   const itemsById = useMemo(() => new Map(itemList.map((it) => [it.id, it])), [itemList]);
+  const outfitsById = useMemo(() => new Map(outfitList.map((o) => [o.id, o])), [outfitList]);
+  const packedItemIds = useMemo(
+    () => getPackedItemIds(tripList, outfitsById, itemsById),
+    [tripList, outfitsById, itemsById]
+  );
   const wearIndex = useMemo(() => buildWearIndex(itemList, wearEntries), [itemList, wearEntries]);
 
   // Nur benachrichtigen, wenn der Korb in dieser Sitzung voll WIRD - nicht bei jedem
@@ -649,8 +697,8 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<ClosetContextValue>(
     () => ({
       items: itemList,
-      outfits: outfits.value,
-      trips: trips.value,
+      outfits: outfitList,
+      trips: tripList,
       wearLog: wearEntries,
       wishlist: wishlist.value,
       homeCity,
@@ -659,19 +707,17 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       reload: load,
       visibleItems,
       laundryItems,
-      vacationItems,
       itemsById,
+      outfitsById,
+      packedItemIds,
       wearIndex,
       addItem,
       updateItem,
       deleteItem,
       deleteItems,
       toggleLaundry,
-      togglePacked,
       addItemsToLaundry,
       markItemsWashed,
-      addItemsToVacation,
-      unpackItems,
       addOutfit,
       addOutfits,
       toggleFavoriteOutfit,
@@ -679,6 +725,9 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       addTrip,
       updateTrip,
       deleteTrip,
+      addItemsToTrip,
+      removeItemFromTrip,
+      setItemsPacked,
       logWear,
       deleteWearLogEntry,
       toggleWornToday,
@@ -691,8 +740,8 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       itemList,
-      outfits.value,
-      trips.value,
+      outfitList,
+      tripList,
       wearEntries,
       wishlist.value,
       homeCity,
@@ -700,19 +749,17 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       load,
       visibleItems,
       laundryItems,
-      vacationItems,
       itemsById,
+      outfitsById,
+      packedItemIds,
       wearIndex,
       addItem,
       updateItem,
       deleteItem,
       deleteItems,
       toggleLaundry,
-      togglePacked,
       addItemsToLaundry,
       markItemsWashed,
-      addItemsToVacation,
-      unpackItems,
       addOutfit,
       addOutfits,
       toggleFavoriteOutfit,
@@ -720,6 +767,9 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
       addTrip,
       updateTrip,
       deleteTrip,
+      addItemsToTrip,
+      removeItemFromTrip,
+      setItemsPacked,
       logWear,
       deleteWearLogEntry,
       toggleWornToday,

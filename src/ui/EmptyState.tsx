@@ -1,9 +1,10 @@
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { theme } from '../theme';
+import { Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { makeStyles, useTheme } from '../theme';
 import { Button } from './Button';
+import { Icon, type IconName } from './Icon';
 
 interface Props {
-  icon: string;
+  icon: IconName;
   title: string;
   description?: string;
   actionLabel?: string;
@@ -22,10 +23,12 @@ export function EmptyState({
   compact = false,
   style,
 }: Props) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View style={[styles.container, compact ? styles.compact : styles.full, style]}>
       <View style={[styles.iconCircle, compact && styles.iconCircleCompact]}>
-        <Text style={[styles.icon, compact && styles.iconCompact]}>{icon}</Text>
+        <Icon name={icon} size={compact ? 26 : 40} color={theme.colors.primaryText} />
       </View>
       <Text style={styles.title}>{title}</Text>
       {description ? <Text style={styles.description}>{description}</Text> : null}
@@ -36,7 +39,7 @@ export function EmptyState({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   container: {
     alignItems: 'center',
     paddingHorizontal: theme.spacing.xl,
@@ -68,12 +71,6 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     marginBottom: theme.spacing.sm,
   },
-  icon: {
-    fontSize: 40,
-  },
-  iconCompact: {
-    fontSize: 26,
-  },
   title: {
     fontSize: theme.font.title,
     fontWeight: '700',
@@ -90,4 +87,4 @@ const styles = StyleSheet.create({
   action: {
     marginTop: theme.spacing.md,
   },
-});
+}));

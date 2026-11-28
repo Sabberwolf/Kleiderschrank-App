@@ -19,7 +19,6 @@ export interface ClothingItem {
   styles: ClothingStyle[];
   size?: string;
   inLaundry: boolean;
-  packedForTrip: boolean;
   lastWashedAt?: number;
   createdAt: number;
 }
@@ -41,11 +40,15 @@ export interface Trip {
   startDate: string;
   endDate: string;
   outfitIds: string[];
+  /** Einzelne Teile auf der Packliste, zusätzlich zu den Teilen der geplanten Outfits. */
+  packItemIds: string[];
+  /** Teile der Packliste, die bereits im Koffer liegen (abgehakt). */
+  packedItemIds: string[];
   packReminderNotificationId?: string;
   createdAt: number;
 }
 
-export type NewTrip = Omit<Trip, 'id' | 'createdAt'>;
+export type NewTrip = Pick<Trip, 'name' | 'destination' | 'startDate' | 'endDate' | 'outfitIds'>;
 
 export interface WearLogEntry {
   id: string;

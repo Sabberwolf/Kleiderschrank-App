@@ -1,14 +1,17 @@
-import { Pressable, StyleSheet, Text } from 'react-native';
-import { theme } from '../theme';
+import { Pressable, Text } from 'react-native';
+import { makeStyles, useTheme } from '../theme';
+import { Icon, type IconName } from '../ui/Icon';
 
 interface Props {
   label: string;
-  icon?: string;
+  icon?: IconName;
   selected: boolean;
   onPress: () => void;
 }
 
 export function CategoryChip({ label, icon, selected, onPress }: Props) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       onPress={onPress}
@@ -22,16 +25,23 @@ export function CategoryChip({ label, icon, selected, onPress }: Props) {
         pressed && styles.chipPressed,
       ]}
     >
-      {icon ? <Text style={styles.icon}>{icon} </Text> : null}
+      {icon ? (
+        <Icon
+          name={icon}
+          size={16}
+          color={selected ? theme.colors.onPrimary : theme.colors.textMuted}
+        />
+      ) : null}
       <Text style={[styles.label, selected && styles.labelSelected]}>{label}</Text>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
     minHeight: 38,
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.sm,
@@ -49,9 +59,6 @@ const styles = StyleSheet.create({
   chipPressed: {
     opacity: 0.75,
   },
-  icon: {
-    fontSize: 14,
-  },
   label: {
     fontSize: theme.font.small,
     fontWeight: '600',
@@ -60,4 +67,4 @@ const styles = StyleSheet.create({
   labelSelected: {
     color: theme.colors.onPrimary,
   },
-});
+}));

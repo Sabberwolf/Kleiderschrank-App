@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { fetchDailyForecast, geocodeCity, getWeatherInfo } from '../services/weather';
+import type { IconName } from '../ui/Icon';
 import { addDays, toISODate } from '../utils/tripUtils';
 
 export interface TomorrowWeatherInfo {
   weatherCode: number;
-  icon: string;
+  icon: IconName;
   label: string;
   maxTemp: number;
   minTemp: number;

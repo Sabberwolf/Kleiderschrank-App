@@ -1,5 +1,5 @@
-import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
-import { theme } from '../theme';
+import { Text, TextInput, View, type TextInputProps } from 'react-native';
+import { makeStyles, useTheme } from '../theme';
 
 interface Props extends TextInputProps {
   label: string;
@@ -9,6 +9,8 @@ interface Props extends TextInputProps {
 }
 
 export function TextField({ label, error, hint, style, ...inputProps }: Props) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View>
       <Text style={styles.label}>{label}</Text>
@@ -16,6 +18,7 @@ export function TextField({ label, error, hint, style, ...inputProps }: Props) {
         accessibilityLabel={label}
         placeholderTextColor={theme.colors.textMuted}
         selectionColor={theme.colors.primary}
+        keyboardAppearance={theme.dark ? 'dark' : 'light'}
         {...inputProps}
         style={[styles.input, error ? styles.inputError : null, style]}
       />
@@ -30,7 +33,7 @@ export function TextField({ label, error, hint, style, ...inputProps }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   label: {
     fontSize: theme.font.small,
     fontWeight: '700',
@@ -50,12 +53,12 @@ const styles = StyleSheet.create({
     color: theme.colors.text,
   },
   inputError: {
-    borderColor: theme.colors.danger,
+    borderColor: theme.colors.dangerText,
   },
   error: {
     marginTop: theme.spacing.xs,
     fontSize: theme.font.caption,
-    color: theme.colors.danger,
+    color: theme.colors.dangerText,
     fontWeight: '600',
   },
   hint: {
@@ -63,4 +66,4 @@ const styles = StyleSheet.create({
     fontSize: theme.font.caption,
     color: theme.colors.textMuted,
   },
-});
+}));

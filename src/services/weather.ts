@@ -1,3 +1,4 @@
+import type { IconName } from '../ui/Icon';
 import { addDays, toISODate } from '../utils/tripUtils';
 import { cleanText, isISODate, LIMITS } from '../utils/validation';
 
@@ -14,39 +15,39 @@ export interface DailyWeather {
   minTemp: number;
 }
 
-const WEATHER_CODE_INFO: Record<number, { icon: string; label: string }> = {
-  0: { icon: '☀️', label: 'Klar' },
-  1: { icon: '🌤️', label: 'Überwiegend klar' },
-  2: { icon: '⛅', label: 'Teilweise bewölkt' },
-  3: { icon: '☁️', label: 'Bewölkt' },
-  45: { icon: '🌫️', label: 'Nebel' },
-  48: { icon: '🌫️', label: 'Reifnebel' },
-  51: { icon: '🌦️', label: 'Leichter Nieselregen' },
-  53: { icon: '🌦️', label: 'Nieselregen' },
-  55: { icon: '🌧️', label: 'Starker Nieselregen' },
-  56: { icon: '🌧️', label: 'Gefrierender Nieselregen' },
-  57: { icon: '🌧️', label: 'Starker gefrierender Nieselregen' },
-  61: { icon: '🌧️', label: 'Leichter Regen' },
-  63: { icon: '🌧️', label: 'Regen' },
-  65: { icon: '🌧️', label: 'Starker Regen' },
-  66: { icon: '🌧️', label: 'Gefrierender Regen' },
-  67: { icon: '🌧️', label: 'Starker gefrierender Regen' },
-  71: { icon: '🌨️', label: 'Leichter Schneefall' },
-  73: { icon: '🌨️', label: 'Schneefall' },
-  75: { icon: '❄️', label: 'Starker Schneefall' },
-  77: { icon: '🌨️', label: 'Schneegriesel' },
-  80: { icon: '🌦️', label: 'Regenschauer' },
-  81: { icon: '🌧️', label: 'Regenschauer' },
-  82: { icon: '⛈️', label: 'Heftige Regenschauer' },
-  85: { icon: '🌨️', label: 'Schneeschauer' },
-  86: { icon: '❄️', label: 'Starke Schneeschauer' },
-  95: { icon: '⛈️', label: 'Gewitter' },
-  96: { icon: '⛈️', label: 'Gewitter mit Hagel' },
-  99: { icon: '⛈️', label: 'Starkes Gewitter mit Hagel' },
+const WEATHER_CODE_INFO: Record<number, { icon: IconName; label: string }> = {
+  0: { icon: 'sunny', label: 'Klar' },
+  1: { icon: 'partlySunny', label: 'Überwiegend klar' },
+  2: { icon: 'partlySunny', label: 'Teilweise bewölkt' },
+  3: { icon: 'cloudy', label: 'Bewölkt' },
+  45: { icon: 'cloudy', label: 'Nebel' },
+  48: { icon: 'cloudy', label: 'Reifnebel' },
+  51: { icon: 'rainy', label: 'Leichter Nieselregen' },
+  53: { icon: 'rainy', label: 'Nieselregen' },
+  55: { icon: 'rainy', label: 'Starker Nieselregen' },
+  56: { icon: 'rainy', label: 'Gefrierender Nieselregen' },
+  57: { icon: 'rainy', label: 'Starker gefrierender Nieselregen' },
+  61: { icon: 'rainy', label: 'Leichter Regen' },
+  63: { icon: 'rainy', label: 'Regen' },
+  65: { icon: 'rainy', label: 'Starker Regen' },
+  66: { icon: 'rainy', label: 'Gefrierender Regen' },
+  67: { icon: 'rainy', label: 'Starker gefrierender Regen' },
+  71: { icon: 'snow', label: 'Leichter Schneefall' },
+  73: { icon: 'snow', label: 'Schneefall' },
+  75: { icon: 'snow', label: 'Starker Schneefall' },
+  77: { icon: 'snow', label: 'Schneegriesel' },
+  80: { icon: 'rainy', label: 'Regenschauer' },
+  81: { icon: 'rainy', label: 'Regenschauer' },
+  82: { icon: 'thunderstorm', label: 'Heftige Regenschauer' },
+  85: { icon: 'snow', label: 'Schneeschauer' },
+  86: { icon: 'snow', label: 'Starke Schneeschauer' },
+  95: { icon: 'thunderstorm', label: 'Gewitter' },
+  96: { icon: 'thunderstorm', label: 'Gewitter mit Hagel' },
+  99: { icon: 'thunderstorm', label: 'Starkes Gewitter mit Hagel' },
 };
 
-export function getWeatherInfo(code: number): { icon: string; label: string } {
-  return WEATHER_CODE_INFO[code] ?? { icon: '🌡️', label: 'Unbekannt' };
+export function getWeatherInfo(code: number): { icon: IconName; label: string } {
+  return WEATHER_CODE_INFO[code] ?? { icon: 'cloudy', label: 'Unbekannt' };
 }
 
 /** Open-Meteo liefert Vorhersagen für heute plus 15 weitere Tage. */

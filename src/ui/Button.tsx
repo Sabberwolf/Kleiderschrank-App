@@ -1,5 +1,6 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
-import { theme } from '../theme';
+import { ActivityIndicator, Pressable, Text, type StyleProp, type ViewStyle } from 'react-native';
+import { makeStyles, useTheme, type Theme } from '../theme';
+import { Icon, type IconName } from './Icon';
 
 export type ButtonVariant =
   | 'primary'
@@ -16,7 +17,7 @@ interface Props {
   onPress: () => void;
   variant?: ButtonVariant;
   size?: 'md' | 'sm';
-  icon?: string;
+  icon?: IconName;
   disabled?: boolean;
   loading?: boolean;
   /** Für Umschalt-Buttons: wird Screenreadern als "ausgewählt" gemeldet. */
@@ -26,16 +27,26 @@ interface Props {
   accessibilityHint?: string;
 }
 
-const VARIANTS: Record<ButtonVariant, { background: string; border: string; text: string }> = {
-  primary: { background: theme.colors.primary, border: theme.colors.primary, text: theme.colors.onPrimary },
-  secondary: { background: theme.colors.surface, border: theme.colors.border, text: theme.colors.text },
-  success: { background: theme.colors.success, border: theme.colors.success, text: theme.colors.onPrimary },
-  travel: { background: theme.colors.travel, border: theme.colors.travel, text: theme.colors.onPrimary },
-  danger: { background: theme.colors.danger, border: theme.colors.danger, text: theme.colors.onPrimary },
-  dangerOutline: { background: theme.colors.surface, border: theme.colors.danger, text: theme.colors.danger },
-  dangerGhost: { background: 'transparent', border: 'transparent', text: theme.colors.danger },
-  ghost: { background: 'transparent', border: 'transparent', text: theme.colors.primary },
-};
+function variantColors(variant: ButtonVariant, { colors }: Theme) {
+  switch (variant) {
+    case 'primary':
+      return { background: colors.primary, border: colors.primary, text: colors.onPrimary };
+    case 'success':
+      return { background: colors.success, border: colors.success, text: colors.onPrimary };
+    case 'travel':
+      return { background: colors.travel, border: colors.travel, text: colors.onPrimary };
+    case 'danger':
+      return { background: colors.danger, border: colors.danger, text: colors.onPrimary };
+    case 'secondary':
+      return { background: colors.surface, border: colors.border, text: colors.text };
+    case 'dangerOutline':
+      return { background: colors.surface, border: colors.dangerText, text: colors.dangerText };
+    case 'dangerGhost':
+      return { background: 'transparent', border: 'transparent', text: colors.dangerText };
+    case 'ghost':
+      return { background: 'transparent', border: 'transparent', text: colors.primaryText };
+  }
+}
 
 export function Button({
   label,
@@ -50,7 +61,9 @@ export function Button({
   accessibilityLabel,
   accessibilityHint,
 }: Props) {
-  const colors = VARIANTS[variant];
+  const theme = useTheme();
+  const styles = useStyles();
+  const colors = variantColors(variant, theme);
   const inactive = disabled || loading;
 
   return (
@@ -72,18 +85,9 @@ export function Button({
       ]}
     >
       {loading ? (
-        <ActivityIndicator size="small" color={colors.text} style={styles.spinner} />
+        <ActivityIndicator size="small" color={colors.text} />
       ) : icon ? (
-        <Text
-          style={[
-            styles.icon,
-            size === 'sm' && styles.iconSmall,
-            { color: colors.text },
-            icon === '+' && styles.plusIcon,
-          ]}
-        >
-          {icon}
-        </Text>
+        <Icon name={icon} size={size === 'sm' ? 16 : 19} color={colors.text} />
       ) : null}
       <Text
         style={[styles.label, size === 'sm' && styles.labelSmall, { color: colors.text }]}
@@ -95,11 +99,12 @@ export function Button({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   base: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: theme.spacing.sm,
     borderWidth: 1,
     borderRadius: theme.radius.pill,
   },
@@ -110,6 +115,7 @@ const styles = StyleSheet.create({
   },
   small: {
     minHeight: 38,
+    gap: 6,
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.sm,
   },
@@ -120,22 +126,6 @@ const styles = StyleSheet.create({
   inactive: {
     opacity: 0.45,
   },
-  spinner: {
-    marginRight: theme.spacing.sm,
-  },
-  icon: {
-    fontSize: 16,
-    marginRight: theme.spacing.sm,
-  },
-  iconSmall: {
-    fontSize: 14,
-    marginRight: 6,
-  },
-  plusIcon: {
-    fontSize: 20,
-    lineHeight: 22,
-    fontWeight: '600',
-  },
   label: {
     fontSize: theme.font.body,
     fontWeight: '700',
@@ -145,4 +135,4 @@ const styles = StyleSheet.create({
     fontSize: theme.font.small,
     fontWeight: '600',
   },
-});
+}));

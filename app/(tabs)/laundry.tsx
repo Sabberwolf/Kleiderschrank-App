@@ -1,15 +1,16 @@
 import { useCallback } from 'react';
-import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useCloset } from '../../src/context/ClosetContext';
 import { ClothingCard, getItemDisplayName } from '../../src/components/ClothingCard';
 import { SwipeableRow } from '../../src/components/SwipeableRow';
-import { hapticSuccess } from '../../src/utils/haptics';
-import { theme } from '../../src/theme';
+import { hapticSelect, hapticSuccess } from '../../src/utils/haptics';
+import { makeStyles, useTheme } from '../../src/theme';
+import { showActionSheet } from '../../src/ui/ActionSheet';
 import { Button } from '../../src/ui/Button';
 import { EmptyState } from '../../src/ui/EmptyState';
 import { LoadingView } from '../../src/ui/LoadingView';
-import { ui } from '../../src/ui/styles';
+import { useUi } from '../../src/ui/styles';
 import { useToast } from '../../src/ui/Toast';
 import type { ClothingItem } from '../../src/types';
 
@@ -17,9 +18,16 @@ function openPicker() {
   router.push({ pathname: '/pick-items', params: { target: 'laundry' } });
 }
 
+function openItem(id: string) {
+  router.push({ pathname: '/item/[id]', params: { id } });
+}
+
 export default function LaundryScreen() {
   const { laundryItems, markItemsWashed, isLoading } = useCloset();
   const showToast = useToast();
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
 
   const handleWashed = useCallback(
     (item: ClothingItem) => {
@@ -27,6 +35,20 @@ export default function LaundryScreen() {
       showToast(`„${getItemDisplayName(item)}“ ist wieder sauber im Schrank`);
     },
     [markItemsWashed, showToast]
+  );
+
+  const handleMore = useCallback(
+    (item: ClothingItem) => {
+      hapticSelect();
+      showActionSheet({
+        title: getItemDisplayName(item),
+        options: [
+          { label: 'Ist gewaschen', icon: 'checkCircle', onPress: () => handleWashed(item) },
+          { label: 'Details öffnen', icon: 'info', onPress: () => openItem(item.id) },
+        ],
+      });
+    },
+    [handleWashed]
   );
 
   function handleAllWashed() {
@@ -41,7 +63,7 @@ export default function LaundryScreen() {
           onPress: () => {
             hapticSuccess();
             markItemsWashed(laundryItems.map((it) => it.id));
-            showToast('Wäschekorb geleert ✨');
+            showToast('Wäschekorb geleert');
           },
         },
       ]
@@ -56,7 +78,7 @@ export default function LaundryScreen() {
             {
               key: 'clean',
               label: 'Sauber',
-              icon: '✅',
+              icon: 'checkCircle',
               color: theme.colors.success,
               onPress: () => handleWashed(item),
             },
@@ -65,12 +87,13 @@ export default function LaundryScreen() {
           <ClothingCard
             item={item}
             showStatusBadges={false}
-            onPress={() => router.push({ pathname: '/item/[id]', params: { id: item.id } })}
+            onPress={() => openItem(item.id)}
+            onMore={() => handleMore(item)}
           />
         </SwipeableRow>
       </View>
     ),
-    [handleWashed]
+    [ui, theme, handleWashed, handleMore]
   );
 
   if (isLoading) {
@@ -80,10 +103,10 @@ export default function LaundryScreen() {
   return (
     <View style={ui.screen}>
       <View style={styles.topBar}>
-        <Button label="Kleidung hinzufügen" icon="+" size="sm" onPress={openPicker} />
+        <Button label="Kleidung hinzufügen" icon="add" size="sm" onPress={openPicker} />
         <Button
           label="Pflegesymbole"
-          icon="❓"
+          icon="help"
           variant="secondary"
           size="sm"
           onPress={() => router.push('/laundry-symbols')}
@@ -92,9 +115,9 @@ export default function LaundryScreen() {
 
       {laundryItems.length === 0 ? (
         <EmptyState
-          icon="🎉"
+          icon="sparklesOutline"
           title="Nichts in der Wäsche"
-          description="Lege getragene Teile hier ab – per Linkswisch im Kleiderschrank oder über „Kleidung hinzufügen“."
+          description="Getragene Teile legst du über das Menü (⋯) einer Karte im Kleiderschrank hier ab – oder über „Kleidung hinzufügen“."
         />
       ) : (
         <FlatList
@@ -106,13 +129,16 @@ export default function LaundryScreen() {
           renderItem={renderItem}
           ListHeaderComponent={
             <View style={styles.summary}>
-              <View style={styles.summaryText}>
-                <Text style={styles.summaryTitle}>
-                  {laundryItems.length} Teil{laundryItems.length === 1 ? '' : 'e'} im Wäschekorb
-                </Text>
-                <Text style={ui.hint}>Nach links wischen, wenn ein Teil sauber ist.</Text>
-              </View>
-              <Button label="Alles gewaschen" variant="success" size="sm" onPress={handleAllWashed} />
+              <Text style={styles.summaryTitle}>
+                {laundryItems.length} Teil{laundryItems.length === 1 ? '' : 'e'} im Wäschekorb
+              </Text>
+              <Button
+                label="Alles gewaschen"
+                icon="checkDone"
+                variant="success"
+                size="sm"
+                onPress={handleAllWashed}
+              />
             </View>
           }
         />
@@ -121,7 +147,7 @@ export default function LaundryScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   topBar: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -132,19 +158,18 @@ const styles = StyleSheet.create({
   summary: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: theme.spacing.sm,
     backgroundColor: theme.colors.successSoft,
     borderRadius: theme.radius.md,
     padding: theme.spacing.md,
     marginBottom: theme.spacing.md,
   },
-  summaryText: {
-    flex: 1,
-  },
   summaryTitle: {
+    flex: 1,
+    minWidth: 140,
     fontSize: theme.font.body,
     fontWeight: '700',
     color: theme.colors.text,
-    marginBottom: 2,
   },
-});
+}));

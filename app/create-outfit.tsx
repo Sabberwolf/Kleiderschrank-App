@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useCloset } from '../src/context/ClosetContext';
 import { CATEGORIES } from '../src/data/categories';
@@ -9,11 +9,11 @@ import { ClothingCard } from '../src/components/ClothingCard';
 import { CategoryChip } from '../src/components/CategoryChip';
 import { ColorSwatch } from '../src/components/ColorSwatch';
 import { OutfitItemsRow } from '../src/components/OutfitItemsRow';
-import { theme } from '../src/theme';
+import { makeStyles } from '../src/theme';
 import { BottomBar } from '../src/ui/BottomBar';
 import { Button } from '../src/ui/Button';
 import { EmptyState } from '../src/ui/EmptyState';
-import { ui } from '../src/ui/styles';
+import { useUi } from '../src/ui/styles';
 import { TextField } from '../src/ui/TextField';
 import { hapticSelect, hapticSuccess } from '../src/utils/haptics';
 import { LIMITS } from '../src/utils/validation';
@@ -21,6 +21,8 @@ import type { ClothingCategory, ClothingItem } from '../src/types';
 
 export default function CreateOutfitScreen() {
   const { visibleItems, itemsById, addOutfit } = useCloset();
+  const styles = useStyles();
+  const ui = useUi();
   const [name, setName] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [activeCategory, setActiveCategory] = useState<ClothingCategory | 'alle'>('alle');
@@ -80,14 +82,14 @@ export default function CreateOutfitScreen() {
         />
       </View>
     ),
-    [selectedIds, toggleSelected]
+    [ui, selectedIds, toggleSelected]
   );
 
   if (visibleItems.length === 0) {
     return (
       <View style={ui.screen}>
         <EmptyState
-          icon="👚"
+          icon="shirtOutline"
           title="Keine Kleidung verfügbar"
           description="Für ein Outfit brauchst du Kleidungsstücke, die nicht in der Wäsche liegen."
           actionLabel="Kleidungsstück hinzufügen"
@@ -210,7 +212,7 @@ export default function CreateOutfitScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   list: {
     padding: theme.spacing.md,
     paddingTop: 0,
@@ -228,4 +230,4 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: theme.spacing.lg,
   },
-});
+}));

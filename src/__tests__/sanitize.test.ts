@@ -1,4 +1,5 @@
 import {
+  readLegacyPackedItemIds,
   repairReferences,
   sanitizeItems,
   sanitizeOutfits,
@@ -20,11 +21,13 @@ describe('sanitizeItems', () => {
         styles: ['schlicht'],
         size: 'M',
         inLaundry: true,
-        packedForTrip: false,
+        packedForTrip: true,
         lastWashedAt: 5,
         createdAt: 1,
       },
     ]);
+    // Das frühere `packedForTrip` wird nicht mehr übernommen - es zieht beim Laden auf eine
+    // Reise-Packliste um.
     expect(item).toEqual({
       id: 'a',
       name: 'Jeans',
@@ -35,7 +38,6 @@ describe('sanitizeItems', () => {
       styles: ['schlicht'],
       size: 'M',
       inLaundry: true,
-      packedForTrip: false,
       lastWashedAt: 5,
       createdAt: 1,
     });
@@ -78,6 +80,19 @@ describe('sanitizeItems', () => {
     expect(sanitizeItems(undefined)).toEqual([]);
     expect(sanitizeItems({ id: 'a' })).toEqual([]);
   });
+
+  it('erkennt den Koffer-Inhalt älterer App-Versionen', () => {
+    expect(
+      readLegacyPackedItemIds([
+        { id: 'a', packedForTrip: true },
+        { id: 'b', packedForTrip: false },
+        { id: 'c' },
+        { packedForTrip: true },
+        'kaputt',
+      ])
+    ).toEqual(['a']);
+    expect(readLegacyPackedItemIds(null)).toEqual([]);
+  });
 });
 
 describe('weitere Sanitizer', () => {
@@ -98,6 +113,8 @@ describe('weitere Sanitizer', () => {
       startDate: '2026-05-10',
       endDate: '2026-05-10',
       outfitIds: [],
+      packItemIds: [],
+      packedItemIds: [],
     });
   });
 
@@ -136,7 +153,16 @@ describe('repairReferences', () => {
         { id: 'o1', itemIds: ['a', 'weg'] },
         { id: 'o2', itemIds: ['weg'] },
       ]),
-      trips: sanitizeTrips([{ id: 't', name: 'T', startDate: '2026-01-01', outfitIds: ['o1', 'o2'] }]),
+      trips: sanitizeTrips([
+        {
+          id: 't',
+          name: 'T',
+          startDate: '2026-01-01',
+          outfitIds: ['o1', 'o2'],
+          packItemIds: ['b', 'weg'],
+          packedItemIds: ['weg', 'a'],
+        },
+      ]),
       wearLog: sanitizeWearLog([
         { id: 'w1', date: '2026-01-01', itemIds: ['a', 'weg'], outfitId: 'o2' },
         { id: 'w2', date: '2026-01-01', itemIds: ['weg'] },
@@ -144,6 +170,8 @@ describe('repairReferences', () => {
     });
     expect(result.outfits).toEqual([expect.objectContaining({ id: 'o1', itemIds: ['a'] })]);
     expect(result.trips[0].outfitIds).toEqual(['o1']);
+    expect(result.trips[0].packItemIds).toEqual(['b']);
+    expect(result.trips[0].packedItemIds).toEqual(['a']);
     expect(result.wearLog).toEqual([
       expect.objectContaining({ id: 'w1', itemIds: ['a'], outfitId: undefined }),
     ]);

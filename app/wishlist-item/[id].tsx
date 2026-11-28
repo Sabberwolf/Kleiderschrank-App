@@ -1,17 +1,17 @@
 import { useState } from 'react';
-import { Alert, Linking, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCloset } from '../../src/context/ClosetContext';
 import { CATEGORIES } from '../../src/data/categories';
 import { CategoryChip } from '../../src/components/CategoryChip';
 import { useCommitOnUnmount } from '../../src/hooks/useCommitOnUnmount';
 import { copyImagePermanently, deleteImage } from '../../src/storage/imageStorage';
-import { theme } from '../../src/theme';
+import { makeStyles } from '../../src/theme';
 import { Button } from '../../src/ui/Button';
 import { EmptyState } from '../../src/ui/EmptyState';
 import { FormScroll } from '../../src/ui/FormScroll';
 import { PhotoPicker } from '../../src/ui/PhotoPicker';
-import { ui } from '../../src/ui/styles';
+import { useUi } from '../../src/ui/styles';
 import { TextField } from '../../src/ui/TextField';
 import { hapticSuccess } from '../../src/utils/haptics';
 import { promptForImage } from '../../src/utils/imagePicker';
@@ -29,6 +29,7 @@ import type { WishlistItem } from '../../src/types';
 export default function WishlistItemDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { wishlist, isLoading } = useCloset();
+  const ui = useUi();
   const item = wishlist.find((it) => it.id === id);
 
   if (isLoading) return null;
@@ -37,7 +38,7 @@ export default function WishlistItemDetailScreen() {
     return (
       <View style={ui.screen}>
         <EmptyState
-          icon="🫥"
+          icon="help"
           title="Nicht mehr vorhanden"
           description="Dieser Wunsch existiert nicht mehr."
           actionLabel="Zurück"
@@ -52,6 +53,8 @@ export default function WishlistItemDetailScreen() {
 
 function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
   const { updateWishlistItem, deleteWishlistItem, buyWishlistItem } = useCloset();
+  const styles = useStyles();
+  const ui = useUi();
   const [name, setName] = useState(item.name);
   const [price, setPrice] = useState(formatPriceInput(item.price));
   const [link, setLink] = useState(item.link ?? '');
@@ -138,7 +141,7 @@ function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
 
       <Button
         label="Als gekauft markieren"
-        icon="🛒"
+        icon="cart"
         variant="success"
         onPress={handleBuy}
         style={styles.buyButton}
@@ -181,7 +184,7 @@ function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
       {item.link ? (
         <Button
           label={`${getUrlHost(item.link)} öffnen`}
-          icon="🔗"
+          icon="open"
           variant="secondary"
           size="sm"
           onPress={handleOpenLink}
@@ -209,6 +212,7 @@ function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
 
       <Button
         label="Von Wunschliste entfernen"
+        icon="trash"
         variant="dangerOutline"
         onPress={handleDelete}
         style={styles.deleteButton}
@@ -217,7 +221,7 @@ function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   buyButton: {
     marginTop: theme.spacing.md,
   },
@@ -228,4 +232,4 @@ const styles = StyleSheet.create({
   deleteButton: {
     marginTop: theme.spacing.xl,
   },
-});
+}));

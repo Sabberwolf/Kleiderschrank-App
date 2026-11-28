@@ -1,28 +1,32 @@
-import { Pressable, StyleSheet, Text } from 'react-native';
-import { shadows, theme } from '../theme';
+import { Pressable, Text } from 'react-native';
+import { makeStyles, shadows, useTheme } from '../theme';
+import { Icon, type IconName } from './Icon';
 
 interface Props {
   label: string;
   onPress: () => void;
-  icon?: string;
+  icon?: IconName;
+  accessibilityLabel?: string;
 }
 
 /** Schwebender Haupt-Aktionsbutton unten rechts. */
-export function Fab({ label, onPress, icon = '+' }: Props) {
+export function Fab({ label, onPress, icon = 'add', accessibilityLabel }: Props) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       style={({ pressed }) => [styles.fab, pressed && styles.pressed]}
     >
-      <Text style={styles.icon}>{icon}</Text>
+      <Icon name={icon} size={24} color={theme.colors.onPrimary} />
       <Text style={styles.label}>{label}</Text>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   fab: {
     position: 'absolute',
     right: theme.spacing.md,
@@ -31,24 +35,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     minHeight: 54,
-    paddingHorizontal: theme.spacing.lg - 4,
+    paddingLeft: theme.spacing.md,
+    paddingRight: theme.spacing.lg - 4,
     borderRadius: theme.radius.pill,
     backgroundColor: theme.colors.primary,
     ...shadows.raised,
   },
   pressed: {
-    backgroundColor: theme.colors.primaryDark,
+    backgroundColor: theme.colors.primaryPressed,
     transform: [{ scale: 0.97 }],
-  },
-  icon: {
-    color: theme.colors.onPrimary,
-    fontSize: 22,
-    fontWeight: '600',
-    lineHeight: 24,
   },
   label: {
     color: theme.colors.onPrimary,
     fontSize: theme.font.body,
     fontWeight: '700',
   },
-});
+}));

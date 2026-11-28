@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, Text, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { theme } from '../theme';
+import { makeStyles, useTheme } from '../theme';
+import { Icon } from '../ui/Icon';
 
 interface Props {
   label: string;
@@ -21,6 +22,8 @@ function formatDisplayDate(date: Date): string {
 }
 
 export function DateField({ label, value, onChange, minimumDate }: Props) {
+  const theme = useTheme();
+  const styles = useStyles();
   const [show, setShow] = useState(false);
   const insets = useSafeAreaInsets();
   const close = () => setShow(false);
@@ -35,7 +38,7 @@ export function DateField({ label, value, onChange, minimumDate }: Props) {
         accessibilityLabel={`${label}: ${formatDisplayDate(value)}`}
         accessibilityHint="Öffnet die Datumsauswahl"
       >
-        <Text style={styles.dateIcon}>📅</Text>
+        <Icon name="calendar" size={17} color={theme.colors.textMuted} />
         <Text
           style={styles.dateButtonText}
           numberOfLines={1}
@@ -68,7 +71,7 @@ export function DateField({ label, value, onChange, minimumDate }: Props) {
               mode="date"
               display="inline"
               locale="de-DE"
-              themeVariant="light"
+              themeVariant={theme.dark ? 'dark' : 'light'}
               accentColor={theme.colors.primary}
               minimumDate={minimumDate}
               onValueChange={(_event, selected) => onChange(selected)}
@@ -94,7 +97,7 @@ export function DateField({ label, value, onChange, minimumDate }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   label: {
     fontSize: theme.font.small,
     fontWeight: '700',
@@ -115,9 +118,6 @@ const styles = StyleSheet.create({
   },
   dateButtonPressed: {
     opacity: 0.75,
-  },
-  dateIcon: {
-    fontSize: 15,
   },
   dateButtonText: {
     flex: 1,
@@ -147,8 +147,8 @@ const styles = StyleSheet.create({
     color: theme.colors.text,
   },
   doneText: {
-    color: theme.colors.primary,
+    color: theme.colors.primaryText,
     fontWeight: '700',
     fontSize: theme.font.body,
   },
-});
+}));

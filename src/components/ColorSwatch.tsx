@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import type { ColorDef } from '../data/colors';
-import { theme } from '../theme';
+import { makeStyles, useTheme } from '../theme';
+import { Icon } from '../ui/Icon';
 
 interface Props {
   color: ColorDef;
@@ -12,6 +13,8 @@ interface Props {
 const LIGHT_COLOR_IDS = new Set(['white', 'beige', 'yellow']);
 
 export function ColorSwatch({ color, selected, onPress, size = 34 }: Props) {
+  const theme = useTheme();
+  const styles = useStyles();
   const isLight = LIGHT_COLOR_IDS.has(color.id);
   return (
     <Pressable
@@ -28,48 +31,34 @@ export function ColorSwatch({ color, selected, onPress, size = 34 }: Props) {
             width: size + 8,
             height: size + 8,
             borderRadius: (size + 8) / 2,
-            borderColor: selected ? theme.colors.primary : 'transparent',
+            borderColor: selected ? theme.colors.primaryText : 'transparent',
           },
         ]}
       >
         <View
           style={[
             styles.inner,
-            {
-              width: size,
-              height: size,
-              borderRadius: size / 2,
-              backgroundColor: color.hex,
-              borderColor: isLight ? theme.colors.border : 'transparent',
-            },
+            { width: size, height: size, borderRadius: size / 2, backgroundColor: color.hex },
           ]}
         >
-          {selected && (
-            <Text style={[styles.check, isLight && styles.checkOnLight]}>✓</Text>
-          )}
+          {selected && <Icon name="check" size={18} color={isLight ? '#33262C' : '#FFFFFF'} />}
         </View>
       </View>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   outer: {
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   inner: {
+    // Dünner Rand, damit Weiß auf hellem und Schwarz auf dunklem Grund sichtbar bleiben.
     borderWidth: 1,
+    borderColor: theme.colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  check: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  checkOnLight: {
-    color: theme.colors.text,
-  },
-});
+}));

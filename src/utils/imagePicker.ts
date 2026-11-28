@@ -1,5 +1,6 @@
 import { Alert, Linking } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { showActionSheet } from '../ui/ActionSheet';
 
 const PICKER_OPTIONS: ImagePicker.ImagePickerOptions = {
   mediaTypes: ['images'],
@@ -56,15 +57,13 @@ export function promptForImage(title = 'Foto hinzufügen'): Promise<string | nul
           resolve(null);
         });
     };
-    Alert.alert(
+    showActionSheet({
       title,
-      'Woher soll das Foto kommen?',
-      [
-        { text: 'Kamera', onPress: run(pickFromCamera) },
-        { text: 'Fotobibliothek', onPress: run(pickFromLibrary) },
-        { text: 'Abbrechen', style: 'cancel', onPress: () => resolve(null) },
+      options: [
+        { label: 'Foto aufnehmen', icon: 'camera', onPress: run(pickFromCamera) },
+        { label: 'Aus Fotobibliothek wählen', icon: 'images', onPress: run(pickFromLibrary) },
       ],
-      { cancelable: true, onDismiss: () => resolve(null) }
-    );
+      onCancel: () => resolve(null),
+    });
   });
 }

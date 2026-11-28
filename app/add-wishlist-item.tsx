@@ -1,15 +1,15 @@
 import { useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { Alert, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useCloset } from '../src/context/ClosetContext';
 import { CATEGORIES } from '../src/data/categories';
 import { CategoryChip } from '../src/components/CategoryChip';
 import { copyImagePermanently } from '../src/storage/imageStorage';
-import { theme } from '../src/theme';
+import { makeStyles } from '../src/theme';
 import { Button } from '../src/ui/Button';
 import { FormScroll } from '../src/ui/FormScroll';
 import { PhotoPicker } from '../src/ui/PhotoPicker';
-import { ui } from '../src/ui/styles';
+import { useUi } from '../src/ui/styles';
 import { TextField } from '../src/ui/TextField';
 import { hapticSuccess, hapticWarning } from '../src/utils/haptics';
 import { promptForImage } from '../src/utils/imagePicker';
@@ -24,6 +24,8 @@ import type { ClothingCategory } from '../src/types';
 
 export default function AddWishlistItemScreen() {
   const { addWishlistItem } = useCloset();
+  const styles = useStyles();
+  const ui = useUi();
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
@@ -137,8 +139,8 @@ export default function AddWishlistItemScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   saveButton: {
     marginTop: theme.spacing.xl,
   },
-});
+}));

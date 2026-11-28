@@ -3,7 +3,7 @@ import { CATEGORIES } from '../data/categories';
 import { COLOR_PALETTE } from '../data/colors';
 import { STYLES } from '../data/styles';
 import { getSubcategories } from '../data/subcategories';
-import { ui } from '../ui/styles';
+import { useUi } from '../ui/styles';
 import type { ClothingCategory, ClothingStyle } from '../types';
 import { CategoryChip } from './CategoryChip';
 import { ColorSwatch } from './ColorSwatch';
@@ -34,6 +34,7 @@ export function ItemAttributeFields({
   onChangeColors,
   onChangeStyles,
 }: Props) {
+  const ui = useUi();
   const subcategories = getSubcategories(category);
 
   return (

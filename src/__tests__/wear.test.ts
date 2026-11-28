@@ -12,7 +12,6 @@ function item(id: string, category: ClothingCategory, extra: Partial<ClothingIte
     colorIds: [],
     styles: [],
     inLaundry: false,
-    packedForTrip: false,
     createdAt: 0,
     ...extra,
   };
@@ -41,6 +40,15 @@ describe('buildWearIndex', () => {
     expect(getWashUrgencyForWears('oberteil', 2)).toBe('red');
     expect(getWashUrgencyForWears('hose', 2)).toBe('green');
     expect(getWashUrgencyForWears('schuhe', 50)).toBeNull();
+  });
+
+  it('lässt Pullover und Jeans länger "frisch" als den Rest ihrer Kategorie', () => {
+    expect(getWashUrgencyForWears('oberteil', 2, 't-shirt')).toBe('red');
+    expect(getWashUrgencyForWears('oberteil', 2, 'pullover')).toBe('green');
+    expect(getWashUrgencyForWears('oberteil', 3, 'hoodie')).toBe('yellow');
+    expect(getWashUrgencyForWears('hose', 4, 'jeans')).toBe('green');
+    expect(getWashUrgencyForWears('hose', 4, 'stoffhose')).toBe('yellow');
+    expect(getWashUrgencyForWears('hose', 8, 'jeans')).toBe('red');
   });
 });
 

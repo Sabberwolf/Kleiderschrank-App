@@ -1,28 +1,16 @@
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCloset } from '../src/context/ClosetContext';
 import { ClothingCard } from '../src/components/ClothingCard';
-import { theme } from '../src/theme';
+import { makeStyles } from '../src/theme';
 import { BottomBar } from '../src/ui/BottomBar';
 import { Button } from '../src/ui/Button';
 import { EmptyState } from '../src/ui/EmptyState';
-import { ui } from '../src/ui/styles';
+import { useUi } from '../src/ui/styles';
 import { hapticSelect, hapticSuccess } from '../src/utils/haptics';
+import { buildPackingList } from '../src/utils/packing';
 import type { ClothingItem } from '../src/types';
-
-type Target = 'laundry' | 'vacation';
-
-const TARGETS: Record<Target, { title: string; emptyText: string }> = {
-  laundry: {
-    title: 'Was kommt in die Wäsche?',
-    emptyText: 'Alle Kleidungsstücke liegen bereits in der Wäsche.',
-  },
-  vacation: {
-    title: 'Was kommt in den Koffer?',
-    emptyText: 'Es gibt keine Kleidungsstücke mehr, die eingepackt werden könnten.',
-  },
-};
 
 function goBack() {
   if (router.canGoBack()) {
@@ -32,21 +20,33 @@ function goBack() {
   }
 }
 
+/**
+ * Auswahl mehrerer Kleidungsstücke – entweder für den Wäschekorb (`target=laundry`) oder
+ * für die Packliste einer Reise (`target=trip&tripId=…`).
+ */
 export default function PickItemsScreen() {
-  const params = useLocalSearchParams<{ target?: string }>();
-  // Der Parameter kann auch von außen (Deep Link) kommen - nur bekannte Werte akzeptieren.
-  const target: Target | null =
-    params.target === 'laundry' || params.target === 'vacation' ? params.target : null;
-  const { items, addItemsToLaundry, addItemsToVacation } = useCloset();
+  const params = useLocalSearchParams<{ target?: string; tripId?: string }>();
+  const { items, trips, outfitsById, itemsById, addItemsToLaundry, addItemsToTrip } = useCloset();
+  const styles = useStyles();
+  const ui = useUi();
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
 
+  // Die Parameter können auch von außen (Deep Link) kommen - nur bekannte Werte akzeptieren.
+  const trip =
+    params.target === 'trip' ? trips.find((candidate) => candidate.id === params.tripId) : undefined;
+  const mode: 'laundry' | 'trip' | null =
+    params.target === 'laundry' ? 'laundry' : trip ? 'trip' : null;
+
   const pickableItems = useMemo(() => {
-    if (target === 'laundry') return items.filter((item) => !item.inLaundry);
-    if (target === 'vacation') {
-      return items.filter((item) => !item.packedForTrip && !item.inLaundry);
+    if (mode === 'laundry') return items.filter((item) => !item.inLaundry);
+    if (mode === 'trip' && trip) {
+      const onList = new Set(
+        buildPackingList(trip, outfitsById, itemsById).map((entry) => entry.item.id)
+      );
+      return items.filter((item) => !onList.has(item.id));
     }
     return [];
-  }, [items, target]);
+  }, [mode, trip, items, outfitsById, itemsById]);
 
   const selectedPickableIds = useMemo(
     () => pickableItems.filter((item) => selectedIds.has(item.id)).map((item) => item.id),
@@ -66,10 +66,10 @@ export default function PickItemsScreen() {
 
   function handleConfirm() {
     if (selectedCount === 0) return;
-    if (target === 'laundry') {
+    if (mode === 'laundry') {
       addItemsToLaundry(selectedPickableIds);
-    } else if (target === 'vacation') {
-      addItemsToVacation(selectedPickableIds);
+    } else if (mode === 'trip' && trip) {
+      addItemsToTrip(trip.id, selectedPickableIds);
     }
     hapticSuccess();
     goBack();
@@ -86,15 +86,15 @@ export default function PickItemsScreen() {
         />
       </View>
     ),
-    [selectedIds, toggleSelected]
+    [ui, selectedIds, toggleSelected]
   );
 
-  if (!target) {
+  if (!mode) {
     return (
       <View style={ui.screen}>
         <EmptyState
-          icon="🤔"
-          title="Unbekanntes Ziel"
+          icon="help"
+          title="Auswahl nicht möglich"
           description="Diese Auswahl kann so nicht geöffnet werden."
           actionLabel="Zurück"
           onAction={goBack}
@@ -107,9 +107,13 @@ export default function PickItemsScreen() {
     return (
       <View style={ui.screen}>
         <EmptyState
-          icon="👚"
+          icon="shirtOutline"
           title="Nichts zur Auswahl"
-          description={TARGETS[target].emptyText}
+          description={
+            mode === 'laundry'
+              ? 'Alle Kleidungsstücke liegen bereits in der Wäsche.'
+              : 'Alle deine Kleidungsstücke stehen schon auf dieser Packliste.'
+          }
           actionLabel="Zurück"
           onAction={goBack}
         />
@@ -129,7 +133,9 @@ export default function PickItemsScreen() {
         ListHeaderComponent={
           <View style={styles.header}>
             <View style={styles.headerText}>
-              <Text style={ui.sectionTitle}>{TARGETS[target].title}</Text>
+              <Text style={ui.sectionTitle}>
+                {mode === 'laundry' ? 'Was kommt in die Wäsche?' : `Packliste „${trip?.name}“`}
+              </Text>
               <Text style={ui.hint}>Tippe die gewünschten Teile an.</Text>
             </View>
             <Button
@@ -150,11 +156,11 @@ export default function PickItemsScreen() {
           label={
             selectedCount > 0
               ? `${selectedCount} Teil${selectedCount === 1 ? '' : 'e'} ${
-                  target === 'laundry' ? 'in die Wäsche' : 'einpacken'
+                  mode === 'laundry' ? 'in die Wäsche' : 'auf die Packliste'
                 }`
               : 'Wähle mindestens ein Teil aus'
           }
-          variant={target === 'vacation' ? 'travel' : 'primary'}
+          variant={mode === 'trip' ? 'travel' : 'primary'}
           onPress={handleConfirm}
           disabled={selectedCount === 0}
         />
@@ -163,7 +169,7 @@ export default function PickItemsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   list: {
     padding: theme.spacing.md,
     paddingBottom: theme.spacing.lg,
@@ -178,4 +184,4 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
-});
+}));

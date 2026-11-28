@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Pressable, StyleSheet, Text } from 'react-native';
+import { AccessibilityInfo, Animated, Pressable, Text } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { shadows, theme } from '../theme';
+import { makeStyles, shadows } from '../theme';
 
 interface ToastOptions {
   /** Beschriftung einer optionalen Aktion, z. B. "Rückgängig". */
@@ -20,6 +20,7 @@ export function useToast(): ShowToast {
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
+  const styles = useStyles();
   const [toast, setToast] = useState<({ message: string } & ToastOptions) | null>(null);
   const visibility = useRef(new Animated.Value(0)).current;
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -90,7 +91,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   toast: {
     position: 'absolute',
     left: theme.spacing.md,
@@ -98,7 +99,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.md,
-    backgroundColor: theme.colors.text,
+    backgroundColor: theme.colors.inverseSurface,
     borderRadius: theme.radius.md,
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.sm + 4,
@@ -106,13 +107,13 @@ const styles = StyleSheet.create({
   },
   message: {
     flex: 1,
-    color: '#FFFFFF',
+    color: theme.colors.inverseText,
     fontSize: 14,
     fontWeight: '600',
   },
   action: {
-    color: '#FFC4D8',
+    color: theme.colors.inverseAction,
     fontSize: 14,
     fontWeight: '800',
   },
-});
+}));

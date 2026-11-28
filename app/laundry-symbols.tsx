@@ -1,11 +1,15 @@
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CARE_SYMBOL_GROUPS } from '../src/data/careSymbols';
-import { theme } from '../src/theme';
-import { ui } from '../src/ui/styles';
+import { makeStyles, useTheme } from '../src/theme';
+import { CareSymbol } from '../src/ui/CareSymbol';
+import { useUi } from '../src/ui/styles';
 
 export default function LaundrySymbolsScreen() {
   const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
   return (
     <ScrollView
       style={ui.screen}
@@ -13,7 +17,7 @@ export default function LaundrySymbolsScreen() {
     >
       <Text style={[ui.muted, styles.intro]}>
         Diese Symbole findest du auf dem Pflegeetikett deiner Kleidung – meist eingenäht an
-        der Seitennaht oder im Kragen.
+        der Seitennaht oder im Kragen. Ein Kreuz bedeutet immer: nicht erlaubt.
       </Text>
       {CARE_SYMBOL_GROUPS.map((group) => (
         <View key={group.title} style={styles.group}>
@@ -29,7 +33,7 @@ export default function LaundrySymbolsScreen() {
                 accessibilityLabel={`${symbol.title}: ${symbol.description}`}
               >
                 <View style={styles.iconBox}>
-                  <Text style={styles.iconText}>{symbol.icon}</Text>
+                  <CareSymbol kind={symbol.kind} size={40} />
                 </View>
                 <View style={styles.textBox}>
                   <Text style={styles.symbolTitle}>{symbol.title}</Text>
@@ -44,7 +48,7 @@ export default function LaundrySymbolsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   intro: {
     marginBottom: theme.spacing.lg,
   },
@@ -64,7 +68,7 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.sm + 4,
+    gap: theme.spacing.md,
     paddingVertical: theme.spacing.sm + 4,
   },
   rowDivider: {
@@ -72,17 +76,12 @@ const styles = StyleSheet.create({
     borderTopColor: theme.colors.border,
   },
   iconBox: {
-    width: 72,
-    minHeight: 44,
+    width: 56,
+    height: 56,
     borderRadius: theme.radius.sm,
     backgroundColor: theme.colors.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  iconText: {
-    fontSize: 14,
-    textAlign: 'center',
   },
   textBox: {
     flex: 1,
@@ -98,4 +97,4 @@ const styles = StyleSheet.create({
     color: theme.colors.textMuted,
     marginTop: 2,
   },
-});
+}));

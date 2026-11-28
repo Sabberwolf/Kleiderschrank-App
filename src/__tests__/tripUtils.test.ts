@@ -15,7 +15,17 @@ import type { Trip } from '../types';
 const now = new Date(2026, 5, 15, 14, 30);
 
 function trip(id: string, startDate: string, endDate: string): Trip {
-  return { id, name: id, destination: '', startDate, endDate, outfitIds: [], createdAt: 0 };
+  return {
+    id,
+    name: id,
+    destination: '',
+    startDate,
+    endDate,
+    outfitIds: [],
+    packItemIds: [],
+    packedItemIds: [],
+    createdAt: 0,
+  };
 }
 
 describe('Datumsrechnung', () => {

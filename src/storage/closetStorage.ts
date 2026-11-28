@@ -1,8 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ClothingItem, Outfit, Trip, WearLogEntry, WishlistItem } from '../types';
+import { createId } from '../utils/id';
+import { assignLegacyPackedItems } from '../utils/packing';
+import { toISODate } from '../utils/tripUtils';
 import { cleanText, LIMITS } from '../utils/validation';
 import { resolveImageUri, toImageRef } from './imageStorage';
 import {
+  readLegacyPackedItemIds,
   repairReferences,
   sanitizeItems,
   sanitizeOutfits,
@@ -29,12 +33,15 @@ export interface LoadedCloset extends ClosetData {
   homeCity: string;
   /** `true`, wenn mindestens ein Datensatz unlesbar war und als Sicherung beiseitegelegt wurde. */
   hadCorruptData: boolean;
+  /** `true`, wenn Daten einer älteren App-Version umgestellt wurden und gespeichert werden sollten. */
+  wasMigrated: boolean;
 }
 
 async function loadList<T>(
   key: StorageKey,
   sanitize: (raw: unknown) => T[],
-  report: { corrupt: boolean }
+  report: { corrupt: boolean },
+  inspectRaw?: (parsed: unknown[]) => void
 ): Promise<T[]> {
   // Lesefehler werden bewusst NICHT abgefangen: Schlägt das Lesen fehl, darf die App nicht
   // mit leeren Daten weiterarbeiten – der nächste Speichervorgang würde alles überschreiben.
@@ -43,6 +50,7 @@ async function loadList<T>(
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) throw new Error('Kein Array');
+    inspectRaw?.(parsed);
     return sanitize(parsed);
   } catch {
     report.corrupt = true;
@@ -58,14 +66,27 @@ export async function loadCloset(): Promise<LoadedCloset> {
   // und beim nächsten Speichern die Änderung überschrieben.
   await flushWrites();
   const report = { corrupt: false };
-  const [items, outfits, trips, wearLog, wishlist, homeCity] = await Promise.all([
-    loadList(STORAGE_KEYS.items, sanitizeItems, report),
+  let legacyPackedItemIds: string[] = [];
+  const [items, outfits, loadedTrips, wearLog, wishlist, homeCity] = await Promise.all([
+    loadList(STORAGE_KEYS.items, sanitizeItems, report, (raw) => {
+      legacyPackedItemIds = readLegacyPackedItemIds(raw);
+    }),
     loadList(STORAGE_KEYS.outfits, sanitizeOutfits, report),
     loadList(STORAGE_KEYS.trips, sanitizeTrips, report),
     loadList(STORAGE_KEYS.wearLog, sanitizeWearLog, report),
     loadList(STORAGE_KEYS.wishlist, sanitizeWishlist, report),
     AsyncStorage.getItem(STORAGE_KEYS.homeCity),
   ]);
+
+  // Ältere Versionen hatten einen einzigen Koffer ohne Reisebezug. Dessen Inhalt zieht auf
+  // die Packliste einer Reise um; gibt es keine, wird dafür eine angelegt - so geht nichts
+  // verloren.
+  const wasMigrated = legacyPackedItemIds.length > 0;
+  const trips = wasMigrated
+    ? (assignLegacyPackedItems(loadedTrips, legacyPackedItemIds) ?? [
+        createLegacySuitcaseTrip(legacyPackedItemIds),
+      ])
+    : loadedTrips;
 
   const repaired = report.corrupt
     ? // Fehlt ein Datensatz, würden beim Reparieren fälschlich Verweise entfernt.
@@ -78,6 +99,22 @@ export async function loadCloset(): Promise<LoadedCloset> {
     wishlist: repaired.wishlist.map(withResolvedImage),
     homeCity: cleanText(homeCity, LIMITS.city),
     hadCorruptData: report.corrupt,
+    wasMigrated,
+  };
+}
+
+function createLegacySuitcaseTrip(packedItemIds: string[]): Trip {
+  const today = toISODate(new Date());
+  return {
+    id: createId(),
+    name: 'Mein Koffer',
+    destination: '',
+    startDate: today,
+    endDate: today,
+    outfitIds: [],
+    packItemIds: packedItemIds,
+    packedItemIds,
+    createdAt: Date.now(),
   };
 }
 

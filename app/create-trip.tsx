@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useCloset } from '../src/context/ClosetContext';
 import { DateField } from '../src/components/DateField';
@@ -7,15 +7,19 @@ import { SelectableOutfitCard } from '../src/components/SelectableOutfitCard';
 import { findOverlappingTrips, getTripDayCount, toISODate } from '../src/utils/tripUtils';
 import { hapticSuccess } from '../src/utils/haptics';
 import { LIMITS } from '../src/utils/validation';
-import { theme } from '../src/theme';
+import { makeStyles, useTheme } from '../src/theme';
 import { Button } from '../src/ui/Button';
 import { FormScroll } from '../src/ui/FormScroll';
-import { ui } from '../src/ui/styles';
+import { Icon } from '../src/ui/Icon';
+import { useUi } from '../src/ui/styles';
 import { TextField } from '../src/ui/TextField';
 import type { ClothingItem } from '../src/types';
 
 export default function CreateTripScreen() {
   const { itemsById, outfits, trips, addTrip } = useCloset();
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
   const [name, setName] = useState('');
   const [destination, setDestination] = useState('');
   const [startDate, setStartDate] = useState(() => new Date());
@@ -112,8 +116,9 @@ export default function CreateTripScreen() {
 
       {overlapping.length > 0 && (
         <View style={ui.warningBox}>
+          <Icon name="warning" size={16} color={theme.colors.dangerText} />
           <Text style={ui.warningText}>
-            ⚠️ Überschneidet sich mit „{overlapping.map((t) => t.name).join('“, „')}“
+            Überschneidet sich mit „{overlapping.map((t) => t.name).join('“, „')}“
           </Text>
         </View>
       )}
@@ -122,7 +127,7 @@ export default function CreateTripScreen() {
       {selectableOutfits.length === 0 ? (
         <Text style={ui.muted}>
           Noch keine gespeicherten Outfits. Du kannst sie später in der Reise ergänzen oder dir
-          dort eine Packliste vorschlagen lassen.
+          dort passende Looks vorschlagen lassen.
         </Text>
       ) : (
         selectableOutfits.map(({ outfit, outfitItems }) => (
@@ -147,7 +152,7 @@ export default function CreateTripScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   dateRow: {
     flexDirection: 'row',
     gap: theme.spacing.md,
@@ -161,4 +166,4 @@ const styles = StyleSheet.create({
   saveButton: {
     marginTop: theme.spacing.xl,
   },
-});
+}));

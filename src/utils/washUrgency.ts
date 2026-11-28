@@ -1,4 +1,4 @@
-import { theme } from '../theme';
+import type { ThemeColors } from '../theme';
 import type { ClothingCategory, ClothingItem, WearLogEntry } from '../types';
 
 export type WashUrgency = 'green' | 'yellow' | 'red';
@@ -17,6 +17,17 @@ const THRESHOLDS: Partial<Record<ClothingCategory, Threshold>> = {
   accessoire: { yellow: 10, red: 20 },
 };
 
+/**
+ * Manche Arten werden deutlich öfter getragen, bevor sie in die Wäsche müssen, als der
+ * Rest ihrer Kategorie – ein Pullover über dem T-Shirt etwa oder eine Jeans.
+ */
+const SUBCATEGORY_THRESHOLDS: Record<string, Threshold> = {
+  pullover: { yellow: 3, red: 5 },
+  hoodie: { yellow: 3, red: 5 },
+  jeans: { yellow: 5, red: 8 },
+  strickjacke: { yellow: 4, red: 7 },
+};
+
 export function getWearsSinceWash(item: ClothingItem, wearLog: WearLogEntry[]): number {
   const since = item.lastWashedAt ?? item.createdAt;
   return wearLog.filter(
@@ -27,9 +38,11 @@ export function getWearsSinceWash(item: ClothingItem, wearLog: WearLogEntry[]): 
 /** Ampelfarbe anhand der Anzahl Tragevorgänge seit der letzten Wäsche. */
 export function getWashUrgencyForWears(
   category: ClothingCategory,
-  wearsSinceWash: number
+  wearsSinceWash: number,
+  subcategory?: string
 ): WashUrgency | null {
-  const threshold = THRESHOLDS[category];
+  const threshold =
+    (subcategory ? SUBCATEGORY_THRESHOLDS[subcategory] : undefined) ?? THRESHOLDS[category];
   if (!threshold) return null;
   if (wearsSinceWash >= threshold.red) return 'red';
   if (wearsSinceWash >= threshold.yellow) return 'yellow';
@@ -37,13 +50,18 @@ export function getWashUrgencyForWears(
 }
 
 export function getWashUrgency(item: ClothingItem, wearLog: WearLogEntry[]): WashUrgency | null {
-  return getWashUrgencyForWears(item.category, getWearsSinceWash(item, wearLog));
+  return getWashUrgencyForWears(
+    item.category,
+    getWearsSinceWash(item, wearLog),
+    item.subcategory
+  );
 }
 
-export const WASH_URGENCY_COLORS: Record<WashUrgency, string> = {
-  green: theme.colors.success,
-  yellow: theme.colors.warning,
-  red: theme.colors.danger,
+/** Farb-Token je Ampelstufe; die konkrete Farbe hängt vom aktiven Farbschema ab. */
+export const WASH_URGENCY_COLOR_KEYS: Record<WashUrgency, keyof ThemeColors> = {
+  green: 'successText',
+  yellow: 'warningText',
+  red: 'dangerText',
 };
 
 export const WASH_URGENCY_LABELS: Record<WashUrgency, string> = {

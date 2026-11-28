@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Text } from 'react-native';
+import { Alert, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useCloset } from '../src/context/ClosetContext';
 import { ItemAttributeFields } from '../src/components/ItemAttributeFields';
 import { getRemoveBgApiKey } from '../src/services/settings';
 import { saveImagePermanently } from '../src/storage/imageStorage';
-import { theme } from '../src/theme';
+import { makeStyles, useTheme } from '../src/theme';
 import { Button } from '../src/ui/Button';
 import { FormScroll } from '../src/ui/FormScroll';
+import { Icon } from '../src/ui/Icon';
 import { PhotoPicker } from '../src/ui/PhotoPicker';
 import { TextField } from '../src/ui/TextField';
 import { hapticSuccess } from '../src/utils/haptics';
@@ -17,6 +18,8 @@ import type { ClothingCategory, ClothingStyle } from '../src/types';
 
 export default function AddItemScreen() {
   const { addItem } = useCloset();
+  const theme = useTheme();
+  const styles = useStyles();
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [category, setCategory] = useState<ClothingCategory>('oberteil');
@@ -63,7 +66,6 @@ export default function AddItemScreen() {
         styles: styleTags,
         size,
         inLaundry: false,
-        packedForTrip: false,
       });
       hapticSuccess();
       router.back();
@@ -80,10 +82,13 @@ export default function AddItemScreen() {
     <FormScroll>
       <PhotoPicker imageUri={imageUri} onPress={choosePhoto} busy={isSaving} />
       {removesBackground && (
-        <Text style={styles.notice}>
-          ✂️ Der Hintergrund wird beim Speichern über remove.bg entfernt – das Foto wird dafür
-          hochgeladen.
-        </Text>
+        <View style={styles.notice}>
+          <Icon name="cut" size={16} color={theme.colors.textMuted} />
+          <Text style={styles.noticeText}>
+            Der Hintergrund wird beim Speichern über remove.bg entfernt – das Foto wird dafür
+            hochgeladen.
+          </Text>
+        </View>
       )}
 
       <TextField
@@ -129,15 +134,20 @@ export default function AddItemScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   notice: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
     marginTop: theme.spacing.sm + 4,
+  },
+  noticeText: {
+    flex: 1,
     fontSize: theme.font.caption,
     lineHeight: 17,
     color: theme.colors.textMuted,
-    textAlign: 'center',
   },
   saveButton: {
     marginTop: theme.spacing.xl,
   },
-});
+}));

@@ -6,7 +6,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   View,
@@ -22,15 +21,18 @@ import { ClothingCard, getItemDisplayName } from '../../src/components/ClothingC
 import { CategoryChip } from '../../src/components/CategoryChip';
 import { ColorSwatch } from '../../src/components/ColorSwatch';
 import { SwipeableRow } from '../../src/components/SwipeableRow';
+import { useAddToTrip } from '../../src/hooks/useAddToTrip';
 import { getWashUrgencyForWears, type WashUrgency } from '../../src/utils/washUrgency';
 import { getWearInfo } from '../../src/utils/wearStats';
 import { hapticAction, hapticSelect, hapticSuccess } from '../../src/utils/haptics';
-import { shadows, theme } from '../../src/theme';
+import { makeStyles, shadows, useTheme } from '../../src/theme';
+import { showActionSheet } from '../../src/ui/ActionSheet';
 import { Button } from '../../src/ui/Button';
 import { EmptyState } from '../../src/ui/EmptyState';
 import { Fab } from '../../src/ui/Fab';
+import { Icon, type IconName } from '../../src/ui/Icon';
 import { LoadingView } from '../../src/ui/LoadingView';
-import { ui } from '../../src/ui/styles';
+import { useUi } from '../../src/ui/styles';
 import { useToast } from '../../src/ui/Toast';
 import type { ClothingCategory, ClothingItem, ClothingStyle } from '../../src/types';
 
@@ -45,27 +47,33 @@ const SORT_LABELS: Record<SortOption, string> = {
 interface GridItemProps {
   item: ClothingItem;
   urgency: WashUrgency | null;
+  packed: boolean;
   selectMode: boolean;
   selected: boolean;
   onOpen: (id: string) => void;
   onToggleSelect: (id: string) => void;
   onStartSelect: (id: string) => void;
   onLaundry: (item: ClothingItem) => void;
-  onTogglePacked: (item: ClothingItem) => void;
+  onPack: (item: ClothingItem) => void;
+  onMore: (item: ClothingItem) => void;
 }
 
 /** Eigene, memoisierte Zelle: Beim Tippen/Suchen werden nur geänderte Karten neu gezeichnet. */
 const ClosetGridItem = memo(function ClosetGridItem({
   item,
   urgency,
+  packed,
   selectMode,
   selected,
   onOpen,
   onToggleSelect,
   onStartSelect,
   onLaundry,
-  onTogglePacked,
+  onPack,
+  onMore,
 }: GridItemProps) {
+  const theme = useTheme();
+  const ui = useUi();
   if (selectMode) {
     return (
       <View style={ui.gridCell}>
@@ -73,6 +81,7 @@ const ClosetGridItem = memo(function ClosetGridItem({
           item={item}
           selectable
           selected={selected}
+          packed={packed}
           washUrgency={urgency}
           onPress={() => onToggleSelect(item.id)}
         />
@@ -86,24 +95,26 @@ const ClosetGridItem = memo(function ClosetGridItem({
           {
             key: 'laundry',
             label: 'Wäsche',
-            icon: '🧺',
+            icon: 'basket',
             color: theme.colors.danger,
             onPress: () => onLaundry(item),
           },
           {
-            key: 'vacation',
-            label: item.packedForTrip ? 'Auspacken' : 'Urlaub',
-            icon: '🧳',
+            key: 'pack',
+            label: 'Packliste',
+            icon: 'suitcase',
             color: theme.colors.travel,
-            onPress: () => onTogglePacked(item),
+            onPress: () => onPack(item),
           },
         ]}
       >
         <ClothingCard
           item={item}
+          packed={packed}
           washUrgency={urgency}
           onPress={() => onOpen(item.id)}
           onLongPress={() => onStartSelect(item.id)}
+          onMore={() => onMore(item)}
         />
       </SwipeableRow>
     </View>
@@ -115,15 +126,19 @@ export default function ClosetScreen() {
     items,
     visibleItems,
     wearIndex,
-    togglePacked,
+    packedItemIds,
     addItemsToLaundry,
-    addItemsToVacation,
     updateItem,
     deleteItems,
+    toggleWornToday,
     isLoading,
   } = useCloset();
   const showToast = useToast();
+  const addToTrip = useAddToTrip();
   const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
   const [activeCategory, setActiveCategory] = useState<ClothingCategory | 'alle'>('alle');
   const [activeSubcategory, setActiveSubcategory] = useState<string | null>(null);
   const [activeColorId, setActiveColorId] = useState<string | null>(null);
@@ -141,13 +156,14 @@ export default function ClosetScreen() {
     (activeStyle ? 1 : 0);
 
   function chooseSortOption() {
-    Alert.alert('Sortieren nach', undefined, [
-      ...(Object.keys(SORT_LABELS) as SortOption[]).map((option) => ({
-        text: `${sortOption === option ? '✓ ' : ''}${SORT_LABELS[option]}`,
+    showActionSheet({
+      title: 'Sortieren nach',
+      options: (Object.keys(SORT_LABELS) as SortOption[]).map((option) => ({
+        label: SORT_LABELS[option],
+        selected: sortOption === option,
         onPress: () => setSortOption(option),
       })),
-      { text: 'Abbrechen', style: 'cancel' as const },
-    ]);
+    });
   }
 
   function selectCategory(cat: ClothingCategory | 'alle') {
@@ -198,16 +214,61 @@ export default function ClosetScreen() {
     [addItemsToLaundry, updateItem, showToast]
   );
 
-  const handleTogglePacked = useCallback(
-    (item: ClothingItem) => {
-      togglePacked(item.id);
-      showToast(
-        item.packedForTrip
-          ? `„${getItemDisplayName(item)}“ ausgepackt`
-          : `„${getItemDisplayName(item)}“ ist im Koffer`
+  const handlePack = useCallback((item: ClothingItem) => addToTrip([item.id]), [addToTrip]);
+
+  const confirmDelete = useCallback(
+    (ids: string[], onDeleted?: () => void) => {
+      const count = ids.length;
+      Alert.alert(
+        count === 1 ? 'Kleidungsstück löschen' : 'Kleidungsstücke löschen',
+        `Möchtest du ${
+          count === 1 ? 'dieses Kleidungsstück' : `${count} Kleidungsstücke`
+        } wirklich dauerhaft löschen? Die Teile werden auch aus Outfits, Packlisten und der Statistik entfernt.`,
+        [
+          { text: 'Abbrechen', style: 'cancel' },
+          {
+            text: 'Löschen',
+            style: 'destructive',
+            onPress: () => {
+              hapticSuccess();
+              deleteItems(ids);
+              onDeleted?.();
+            },
+          },
+        ]
       );
     },
-    [togglePacked, showToast]
+    [deleteItems]
+  );
+
+  /** Alle Aktionen zu einem Teil – sichtbar über den Menü-Button der Karte. */
+  const handleMore = useCallback(
+    (item: ClothingItem) => {
+      hapticSelect();
+      showActionSheet({
+        title: getItemDisplayName(item),
+        options: [
+          {
+            label: 'Heute getragen',
+            icon: 'checkDone',
+            onPress: () => {
+              const nowWorn = toggleWornToday([item.id]);
+              showToast(nowWorn ? 'Als heute getragen eingetragen' : 'Eintrag für heute entfernt');
+            },
+          },
+          { label: 'In die Wäsche', icon: 'basketOutline', onPress: () => handleLaundry(item) },
+          { label: 'Auf eine Packliste', icon: 'suitcase', onPress: () => handlePack(item) },
+          { label: 'Mehrere auswählen', icon: 'checkCircle', onPress: () => startSelectMode(item.id) },
+          {
+            label: 'Löschen',
+            icon: 'trash',
+            destructive: true,
+            onPress: () => confirmDelete([item.id]),
+          },
+        ],
+      });
+    },
+    [toggleWornToday, showToast, handleLaundry, handlePack, startSelectMode, confirmDelete]
   );
 
   const filtered = useMemo(() => {
@@ -276,30 +337,9 @@ export default function ClosetScreen() {
     exitSelectMode();
   }
 
-  function handleBulkVacation() {
-    hapticSuccess();
-    addItemsToVacation(selectedVisibleIds);
-    showToast(`${selectedCount} Teil${selectedCount === 1 ? '' : 'e'} eingepackt`);
+  function handleBulkPack() {
+    addToTrip(selectedVisibleIds);
     exitSelectMode();
-  }
-
-  function handleBulkDelete() {
-    Alert.alert(
-      'Kleidungsstücke löschen',
-      `Möchtest du ${selectedCount} Kleidungsstück${selectedCount === 1 ? '' : 'e'} wirklich dauerhaft löschen? Die Teile werden auch aus Outfits und der Statistik entfernt.`,
-      [
-        { text: 'Abbrechen', style: 'cancel' },
-        {
-          text: 'Löschen',
-          style: 'destructive',
-          onPress: () => {
-            hapticSuccess();
-            deleteItems(selectedVisibleIds);
-            exitSelectMode();
-          },
-        },
-      ]
-    );
   }
 
   const renderItem = useCallback(
@@ -308,26 +348,31 @@ export default function ClosetScreen() {
         item={item}
         urgency={getWashUrgencyForWears(
           item.category,
-          getWearInfo(wearIndex, item.id).wearsSinceWash
+          getWearInfo(wearIndex, item.id).wearsSinceWash,
+          item.subcategory
         )}
+        packed={packedItemIds.has(item.id)}
         selectMode={selectMode}
         selected={selectedIds.has(item.id)}
         onOpen={openItem}
         onToggleSelect={toggleSelected}
         onStartSelect={startSelectMode}
         onLaundry={handleLaundry}
-        onTogglePacked={handleTogglePacked}
+        onPack={handlePack}
+        onMore={handleMore}
       />
     ),
     [
       wearIndex,
+      packedItemIds,
       selectMode,
       selectedIds,
       openItem,
       toggleSelected,
       startSelectMode,
       handleLaundry,
-      handleTogglePacked,
+      handlePack,
+      handleMore,
     ]
   );
 
@@ -344,13 +389,14 @@ export default function ClosetScreen() {
         <>
           <View style={styles.searchRow}>
             <View style={styles.searchBar}>
-              <Text style={styles.searchIcon}>🔍</Text>
+              <Icon name="search" size={18} color={theme.colors.textMuted} />
               <TextInput
                 style={styles.searchInput}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
                 placeholder="Name, Kategorie, Farbe …"
                 placeholderTextColor={theme.colors.textMuted}
+                keyboardAppearance={theme.dark ? 'dark' : 'light'}
                 accessibilityLabel="Kleiderschrank durchsuchen"
                 returnKeyType="search"
                 autoCorrect={false}
@@ -358,13 +404,12 @@ export default function ClosetScreen() {
               />
               {searchQuery.length > 0 && (
                 <Pressable
-                  style={styles.searchClearButton}
                   onPress={() => setSearchQuery('')}
                   hitSlop={12}
                   accessibilityRole="button"
                   accessibilityLabel="Suche leeren"
                 >
-                  <Text style={styles.searchClearButtonText}>✕</Text>
+                  <Icon name="closeCircle" size={20} color={theme.colors.textMuted} />
                 </Pressable>
               )}
             </View>
@@ -380,7 +425,11 @@ export default function ClosetScreen() {
                 activeFilterCount > 0 ? `Filter, ${activeFilterCount} aktiv` : 'Filter'
               }
             >
-              <Text style={styles.filterButtonIcon}>🎚️</Text>
+              <Icon
+                name="filter"
+                size={22}
+                color={activeFilterCount > 0 ? theme.colors.primaryText : theme.colors.text}
+              />
               {activeFilterCount > 0 && (
                 <View style={styles.filterBadge}>
                   <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
@@ -410,7 +459,7 @@ export default function ClosetScreen() {
               <View style={styles.toolRowActions}>
                 <Button
                   label={SORT_LABELS[sortOption]}
-                  icon="⇅"
+                  icon="sort"
                   variant="secondary"
                   size="sm"
                   onPress={chooseSortOption}
@@ -474,7 +523,7 @@ export default function ClosetScreen() {
 
       {hasNoItems ? (
         <EmptyState
-          icon="👚"
+          icon="shirtOutline"
           title="Dein Kleiderschrank ist noch leer"
           description="Fotografiere dein erstes Kleidungsstück – danach kannst du Outfits zusammenstellen, die Wäsche im Blick behalten und für Reisen packen."
           actionLabel="Kleidungsstück hinzufügen"
@@ -483,7 +532,7 @@ export default function ClosetScreen() {
       ) : sorted.length === 0 ? (
         isSearchingOrFiltering ? (
           <EmptyState
-            icon="🔍"
+            icon="search"
             title="Nichts gefunden"
             description="Für diese Suche bzw. diese Filter gibt es keine Kleidungsstücke."
             actionLabel="Suche & Filter zurücksetzen"
@@ -494,7 +543,7 @@ export default function ClosetScreen() {
           />
         ) : (
           <EmptyState
-            icon="🧺"
+            icon="basketOutline"
             title="Alles in der Wäsche"
             description="Alle deine Kleidungsstücke liegen gerade im Wäschekorb."
             actionLabel="Zur Wäsche"
@@ -513,25 +562,27 @@ export default function ClosetScreen() {
           keyboardDismissMode="on-drag"
           initialNumToRender={8}
           windowSize={7}
-          ListFooterComponent={
-            selectMode ? null : (
-              <Text style={styles.swipeHint}>
-                Tipp: Karte nach links wischen für Wäsche & Urlaub, lange drücken zum Auswählen.
-              </Text>
-            )
-          }
         />
       )}
 
       {!hasNoItems && !selectMode && (
-        <Fab label="Hinzufügen" onPress={() => router.push('/add-item')} />
+        <Fab
+          label="Hinzufügen"
+          accessibilityLabel="Kleidungsstück hinzufügen"
+          onPress={() => router.push('/add-item')}
+        />
       )}
 
       {selectMode && selectedCount > 0 && (
         <View style={styles.actionBar}>
-          <BulkAction icon="🧺" label="Wäsche" onPress={handleBulkLaundry} />
-          <BulkAction icon="🧳" label="Urlaub" onPress={handleBulkVacation} />
-          <BulkAction icon="🗑️" label="Löschen" danger onPress={handleBulkDelete} />
+          <BulkAction icon="basketOutline" label="Wäsche" onPress={handleBulkLaundry} />
+          <BulkAction icon="suitcase" label="Packliste" onPress={handleBulkPack} />
+          <BulkAction
+            icon="trash"
+            label="Löschen"
+            danger
+            onPress={() => confirmDelete(selectedVisibleIds, exitSelectMode)}
+          />
         </View>
       )}
 
@@ -629,6 +680,8 @@ export default function ClosetScreen() {
 }
 
 function ActiveFilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       style={({ pressed }) => [styles.activeFilterChip, pressed && styles.pressed]}
@@ -637,7 +690,8 @@ function ActiveFilterChip({ label, onRemove }: { label: string; onRemove: () => 
       accessibilityRole="button"
       accessibilityLabel={`Filter ${label} entfernen`}
     >
-      <Text style={styles.activeFilterChipText}>{label} ✕</Text>
+      <Text style={styles.activeFilterChipText}>{label}</Text>
+      <Icon name="close" size={14} color={theme.colors.onPrimary} />
     </Pressable>
   );
 }
@@ -648,11 +702,14 @@ function BulkAction({
   danger = false,
   onPress,
 }: {
-  icon: string;
+  icon: IconName;
   label: string;
   danger?: boolean;
   onPress: () => void;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
+  const color = danger ? theme.colors.dangerText : theme.colors.text;
   return (
     <Pressable
       style={({ pressed }) => [styles.actionBarButton, pressed && styles.pressed]}
@@ -660,15 +717,13 @@ function BulkAction({
       accessibilityRole="button"
       accessibilityLabel={label}
     >
-      <Text style={styles.actionBarButtonIcon}>{icon}</Text>
-      <Text style={[styles.actionBarButtonText, danger && { color: theme.colors.danger }]}>
-        {label}
-      </Text>
+      <Icon name={icon} size={22} color={color} />
+      <Text style={[styles.actionBarButtonText, { color }]}>{label}</Text>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   pressed: {
     opacity: 0.7,
   },
@@ -683,6 +738,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: theme.spacing.sm,
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.pill,
     borderWidth: 1,
@@ -690,28 +746,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing.md,
     height: 48,
   },
-  searchIcon: {
-    fontSize: 15,
-    marginRight: theme.spacing.sm,
-  },
   searchInput: {
     flex: 1,
     height: '100%',
     fontSize: theme.font.body,
-    color: theme.colors.text,
-  },
-  searchClearButton: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: theme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: theme.spacing.sm,
-  },
-  searchClearButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
     color: theme.colors.text,
   },
   filterButton: {
@@ -726,10 +764,7 @@ const styles = StyleSheet.create({
   },
   filterButtonActive: {
     backgroundColor: theme.colors.primarySoft,
-    borderColor: theme.colors.primary,
-  },
-  filterButtonIcon: {
-    fontSize: 18,
+    borderColor: theme.colors.primaryText,
   },
   filterBadge: {
     position: 'absolute',
@@ -777,9 +812,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   activeFilterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.radius.pill,
-    paddingHorizontal: theme.spacing.md,
+    paddingLeft: theme.spacing.md,
+    paddingRight: theme.spacing.sm + 2,
     paddingVertical: 6,
   },
   activeFilterChipText: {
@@ -791,16 +830,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing.sm,
   },
   resetFilterChipText: {
-    color: theme.colors.danger,
+    color: theme.colors.dangerText,
     fontSize: theme.font.caption,
     fontWeight: '700',
-  },
-  swipeHint: {
-    fontSize: theme.font.caption,
-    color: theme.colors.textMuted,
-    textAlign: 'center',
-    paddingHorizontal: theme.spacing.lg,
-    paddingTop: theme.spacing.sm,
   },
   actionBar: {
     position: 'absolute',
@@ -818,16 +850,12 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
+    gap: 3,
     minHeight: 60,
-  },
-  actionBarButtonIcon: {
-    fontSize: 20,
   },
   actionBarButtonText: {
     fontSize: theme.font.caption,
     fontWeight: '700',
-    color: theme.colors.text,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -844,7 +872,7 @@ const styles = StyleSheet.create({
     color: theme.colors.text,
   },
   modalResetText: {
-    color: theme.colors.danger,
+    color: theme.colors.dangerText,
     fontWeight: '700',
     fontSize: 14,
   },
@@ -862,4 +890,4 @@ const styles = StyleSheet.create({
     borderTopColor: theme.colors.border,
     backgroundColor: theme.colors.background,
   },
-});
+}));

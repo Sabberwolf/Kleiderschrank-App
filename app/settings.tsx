@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Alert, Linking, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Text, View } from 'react-native';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useCloset } from '../src/context/ClosetContext';
+import {
+  loadAppearancePreference,
+  resetAppearancePreference,
+  setAppearancePreference,
+  type AppearancePreference,
+} from '../src/services/appearance';
 import {
   clearRemoveBgApiKey,
   getRemoveBgApiKey,
@@ -10,10 +16,12 @@ import {
   maskApiKey,
   setRemoveBgApiKey,
 } from '../src/services/settings';
-import { theme } from '../src/theme';
+import { makeStyles, useTheme } from '../src/theme';
 import { Button } from '../src/ui/Button';
 import { FormScroll } from '../src/ui/FormScroll';
-import { ui } from '../src/ui/styles';
+import { Icon, type IconName } from '../src/ui/Icon';
+import { SegmentedControl } from '../src/ui/SegmentedControl';
+import { useUi } from '../src/ui/styles';
 import { TextField } from '../src/ui/TextField';
 import { useToast } from '../src/ui/Toast';
 import { hapticSuccess, hapticWarning } from '../src/utils/haptics';
@@ -25,6 +33,10 @@ export default function SettingsScreen() {
   const { items, outfits, trips, wishlist, wearLog, homeCity, setHomeCity, clearAllData } =
     useCloset();
   const showToast = useToast();
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
+  const [appearance, setAppearance] = useState<AppearancePreference>('system');
   const [storedKey, setStoredKey] = useState<string | null>(null);
   const [keyInput, setKeyInput] = useState('');
   const [keyError, setKeyError] = useState<string | null>(null);
@@ -36,10 +48,18 @@ export default function SettingsScreen() {
     getRemoveBgApiKey().then((key) => {
       if (active) setStoredKey(key);
     });
+    loadAppearancePreference().then((preference) => {
+      if (active) setAppearance(preference);
+    });
     return () => {
       active = false;
     };
   }, []);
+
+  function handleAppearanceChange(preference: AppearancePreference) {
+    setAppearance(preference);
+    setAppearancePreference(preference);
+  }
 
   async function handleSaveKey() {
     const key = keyInput.trim();
@@ -103,6 +123,7 @@ export default function SettingsScreen() {
                   setIsClearing(true);
                   try {
                     await clearAllData();
+                    await resetAppearancePreference();
                     showToast('Alle Daten wurden gelöscht');
                     if (router.canGoBack()) router.back();
                   } catch {
@@ -122,7 +143,23 @@ export default function SettingsScreen() {
 
   return (
     <FormScroll>
-      <Section title="📍 Wetter-Ort">
+      <Section title="Darstellung" icon="contrast">
+        <SegmentedControl<AppearancePreference>
+          accessibilityLabel="Darstellung"
+          value={appearance}
+          onChange={handleAppearanceChange}
+          options={[
+            { value: 'system', label: 'Automatisch' },
+            { value: 'light', label: 'Hell' },
+            { value: 'dark', label: 'Dunkel' },
+          ]}
+        />
+        <Text style={[ui.hint, styles.hintBelow]}>
+          „Automatisch“ folgt der Einstellung deines Geräts.
+        </Text>
+      </Section>
+
+      <Section title="Wetter-Ort" icon="location">
         <Text style={ui.muted}>
           Für diesen Ort wird das Wetter von morgen geladen und in den Outfit-Vorschlägen
           berücksichtigt.
@@ -142,7 +179,7 @@ export default function SettingsScreen() {
         )}
       </Section>
 
-      <Section title="✂️ Fotos freistellen">
+      <Section title="Fotos freistellen" icon="cut">
         <Text style={ui.muted}>
           Optional kann der Hintergrund neuer Kleidungsfotos automatisch entfernt werden. Dafür
           wird jedes neue Foto an den Dienst remove.bg hochgeladen. Ohne Key verlassen deine
@@ -151,10 +188,12 @@ export default function SettingsScreen() {
         {storedKey ? (
           <>
             <View style={styles.keyStatus}>
+              <Icon name="checkCircle" size={16} color={theme.colors.successText} />
               <Text style={styles.keyStatusText}>Aktiv · Key {maskApiKey(storedKey)}</Text>
             </View>
             <Button
               label="API-Key entfernen"
+              icon="trash"
               variant="dangerOutline"
               size="sm"
               onPress={handleRemoveKey}
@@ -189,7 +228,7 @@ export default function SettingsScreen() {
               />
               <Button
                 label="Key erstellen"
-                icon="🔗"
+                icon="open"
                 variant="secondary"
                 size="sm"
                 onPress={() => Linking.openURL(REMOVE_BG_URL).catch(() => {})}
@@ -200,19 +239,20 @@ export default function SettingsScreen() {
         )}
       </Section>
 
-      <Section title="🔒 Datenschutz">
+      <Section title="Datenschutz" icon="shield">
         <Bullet text="Alle Daten und Fotos liegen ausschließlich auf diesem Gerät – es gibt kein Konto und keine Cloud." />
         <Bullet text="Für Wettervorhersagen werden nur Ortsnamen und Reisedaten an Open-Meteo gesendet." />
         <Bullet text="Fotos werden nur dann an remove.bg übertragen, wenn du oben einen API-Key hinterlegt hast." />
       </Section>
 
-      <Section title="🗂️ Deine Daten">
+      <Section title="Deine Daten" icon="server">
         <Text style={ui.muted}>
           {items.length} Kleidungsstücke · {outfits.length} Outfits · {trips.length} Reisen ·{' '}
           {wishlist.length} Wünsche · {wearLog.length} Trage-Einträge
         </Text>
         <Button
           label={isClearing ? 'Wird gelöscht…' : 'Alle Daten löschen'}
+          icon="trash"
           variant="dangerOutline"
           size="sm"
           loading={isClearing}
@@ -221,34 +261,52 @@ export default function SettingsScreen() {
         />
       </Section>
 
-      <Text style={styles.version}>
-        Smardrobes {Constants.expoConfig?.version ?? ''}
-      </Text>
+      <Text style={styles.version}>Smardrobes {Constants.expoConfig?.version ?? ''}</Text>
+      <Text style={styles.credits}>Symbole: Ionicons (MIT-Lizenz)</Text>
     </FormScroll>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({
+  title,
+  icon,
+  children,
+}: {
+  title: string;
+  icon: IconName;
+  children: React.ReactNode;
+}) {
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
   return (
     <View style={styles.section}>
-      <Text style={[ui.sectionTitle, styles.sectionTitle]} accessibilityRole="header">
-        {title}
-      </Text>
+      <View style={[ui.iconRow, styles.sectionTitle]}>
+        <Icon name={icon} size={18} color={theme.colors.primaryText} />
+        <Text style={ui.sectionTitle} accessibilityRole="header">
+          {title}
+        </Text>
+      </View>
       {children}
     </View>
   );
 }
 
 function Bullet({ text }: { text: string }) {
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
   return (
     <View style={styles.bullet}>
-      <Text style={styles.bulletDot}>•</Text>
+      <View style={styles.bulletIcon}>
+        <Icon name="check" size={15} color={theme.colors.successText} />
+      </View>
       <Text style={[ui.muted, styles.bulletText]}>{text}</Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   section: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.md,
@@ -258,7 +316,10 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.md,
   },
   sectionTitle: {
-    marginBottom: theme.spacing.sm,
+    marginBottom: theme.spacing.sm + 2,
+  },
+  hintBelow: {
+    marginTop: theme.spacing.sm,
   },
   inlineButton: {
     alignSelf: 'flex-start',
@@ -272,6 +333,9 @@ const styles = StyleSheet.create({
   },
   keyStatus: {
     alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     backgroundColor: theme.colors.successSoft,
     borderRadius: theme.radius.pill,
     paddingHorizontal: theme.spacing.md,
@@ -279,7 +343,7 @@ const styles = StyleSheet.create({
     marginTop: theme.spacing.md,
   },
   keyStatusText: {
-    color: theme.colors.success,
+    color: theme.colors.successText,
     fontSize: theme.font.small,
     fontWeight: '700',
   },
@@ -288,11 +352,8 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
     marginBottom: theme.spacing.xs + 2,
   },
-  bulletDot: {
-    color: theme.colors.primary,
-    fontSize: 14,
-    fontWeight: '800',
-    lineHeight: 20,
+  bulletIcon: {
+    paddingTop: 2,
   },
   bulletText: {
     flex: 1,
@@ -303,4 +364,10 @@ const styles = StyleSheet.create({
     color: theme.colors.textMuted,
     marginTop: theme.spacing.sm,
   },
-});
+  credits: {
+    textAlign: 'center',
+    fontSize: theme.font.caption,
+    color: theme.colors.textMuted,
+    marginTop: 2,
+  },
+}));

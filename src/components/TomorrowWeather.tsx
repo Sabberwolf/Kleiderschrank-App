@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { useCloset } from '../context/ClosetContext';
 import type { TomorrowWeatherState } from '../hooks/useTomorrowWeather';
-import { shadows, theme } from '../theme';
+import { makeStyles, shadows, useTheme } from '../theme';
 import { Button } from '../ui/Button';
+import { Icon } from '../ui/Icon';
 import { LIMITS } from '../utils/validation';
 
 /**
@@ -11,6 +12,8 @@ import { LIMITS } from '../utils/validation';
  * Outfit-Vorschläge dieselbe Abfrage teilen.
  */
 export function TomorrowWeather({ state }: { state: TomorrowWeatherState }) {
+  const theme = useTheme();
+  const styles = useStyles();
   const { homeCity, setHomeCity } = useCloset();
   const [editing, setEditing] = useState(false);
   const [cityInput, setCityInput] = useState('');
@@ -36,6 +39,7 @@ export function TomorrowWeather({ state }: { state: TomorrowWeatherState }) {
           onChangeText={setCityInput}
           placeholder="z. B. Köln"
           placeholderTextColor={theme.colors.textMuted}
+          keyboardAppearance={theme.dark ? 'dark' : 'light'}
           accessibilityLabel="Ort"
           maxLength={LIMITS.city}
           autoFocus
@@ -61,13 +65,14 @@ export function TomorrowWeather({ state }: { state: TomorrowWeatherState }) {
         onPress={startEditing}
         accessibilityRole="button"
       >
-        <Text style={styles.setupIcon}>📍</Text>
+        <Icon name="location" size={26} color={theme.colors.travelText} />
         <View style={styles.cardLeft}>
           <Text style={styles.setupTitle}>Ort festlegen</Text>
           <Text style={styles.setupText}>
             Dann berücksichtigen die Vorschläge das Wetter von morgen.
           </Text>
         </View>
+        <Icon name="chevronForward" size={18} color={theme.colors.textMuted} />
       </Pressable>
     );
   }
@@ -105,7 +110,7 @@ export function TomorrowWeather({ state }: { state: TomorrowWeatherState }) {
         <ActivityIndicator color="#FFFFFF" />
       ) : weather ? (
         <View style={styles.cardRight}>
-          <Text style={styles.icon}>{weather.icon}</Text>
+          <Icon name={weather.icon} size={32} color="#FFFFFF" />
           <Text style={styles.temp}>
             {weather.maxTemp}° / {weather.minTemp}°
           </Text>
@@ -115,7 +120,7 @@ export function TomorrowWeather({ state }: { state: TomorrowWeatherState }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -153,9 +158,6 @@ const styles = StyleSheet.create({
     textDecorationLine: 'underline',
     marginTop: theme.spacing.xs,
   },
-  icon: {
-    fontSize: 30,
-  },
   temp: {
     color: '#FFFFFF',
     fontWeight: '700',
@@ -171,9 +173,6 @@ const styles = StyleSheet.create({
     padding: theme.spacing.md,
     marginBottom: theme.spacing.md,
   },
-  setupIcon: {
-    fontSize: 26,
-  },
   setupTitle: {
     color: theme.colors.text,
     fontSize: theme.font.body,
@@ -187,9 +186,10 @@ const styles = StyleSheet.create({
   editCard: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
     padding: theme.spacing.md,
     marginBottom: theme.spacing.md,
-    ...shadows.card,
   },
   editLabel: {
     fontSize: theme.font.small,
@@ -218,4 +218,4 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
     marginTop: theme.spacing.md,
   },
-});
+}));

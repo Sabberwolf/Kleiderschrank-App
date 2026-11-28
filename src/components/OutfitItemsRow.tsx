@@ -1,12 +1,15 @@
 import { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { View } from 'react-native';
 import { Image } from 'expo-image';
 import { getCategoryById } from '../data/categories';
-import { theme } from '../theme';
+import { makeStyles, useTheme } from '../theme';
+import { Icon } from '../ui/Icon';
 import type { ClothingItem } from '../types';
 import { getItemDisplayName } from './ClothingCard';
 
 function OutfitItemsRowBase({ items }: { items: ClothingItem[] }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.row}>
       {items.map((item) => (
@@ -24,11 +27,11 @@ function OutfitItemsRowBase({ items }: { items: ClothingItem[] }) {
             accessibilityIgnoresInvertColors
           />
           <View style={styles.categoryBadge}>
-            <Text style={styles.categoryIcon}>{getCategoryById(item.category).icon}</Text>
+            <Icon name={getCategoryById(item.category).icon} size={13} />
           </View>
           {item.inLaundry && (
             <View style={styles.laundryBadge}>
-              <Text style={styles.laundryIcon}>🧺</Text>
+              <Icon name="basket" size={11} color={theme.colors.onPrimary} />
             </View>
           )}
         </View>
@@ -39,7 +42,7 @@ function OutfitItemsRowBase({ items }: { items: ClothingItem[] }) {
 
 export const OutfitItemsRow = memo(OutfitItemsRowBase);
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   row: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -62,12 +65,9 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: 'rgba(255,255,255,0.92)',
+    backgroundColor: theme.colors.imageChip,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  categoryIcon: {
-    fontSize: 11,
   },
   laundryBadge: {
     position: 'absolute',
@@ -82,7 +82,4 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: theme.colors.surface,
   },
-  laundryIcon: {
-    fontSize: 10,
-  },
-});
+}));

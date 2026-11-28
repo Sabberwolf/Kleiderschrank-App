@@ -1,4 +1,4 @@
-# Smardrobes 👗
+# Smardrobes
 
 Ein digitaler Kleiderschrank als Expo-/React-Native-App. Kleidungsstücke fotografieren,
 Outfits zusammenstellen, Wäsche und Reisegepäck im Blick behalten — alles lokal auf dem Gerät,
@@ -6,14 +6,15 @@ ohne Account und ohne Cloud-Backend.
 
 ## Features
 
-- **Kleiderschrank** — Kleidungsstücke mit Foto, Kategorie, Art, Farben, Größe und Stil-Tags anlegen. Suche (auch nach Farbe und Stil), Sortierung (neueste / meistgetragen / lange nicht getragen), Filter und Mehrfachauswahl (lange drücken).
-- **Outfits** — regelbasierter Outfit-Generator, der Wetter von morgen, Temperatur, Farben, Kategorien und Stil-Konflikte berücksichtigt. Outfits lassen sich auch von Hand zusammenstellen, als Favorit markieren und als „heute getragen“ eintragen (ein zweiter Tipp nimmt den Eintrag zurück).
-- **Wäsche** 🧺 — Teile per Linkswisch in den Wäschekorb legen (mit „Rückgängig“). Ein Ampelsystem zeigt anhand kategoriespezifischer Schwellwerte, was gewaschen werden sollte. „Alles gewaschen“ leert den Korb in einem Schritt. Dazu eine Referenzseite, die die Pflegesymbole erklärt.
-- **Urlaub** 🧳 — Reisen mit Zeitraum und Ziel anlegen, inklusive Wettervorhersage (Open-Meteo) und automatischem Packlisten-Vorschlag.
-- **Wunschliste** 💖 — Wunsch-Kleidungsstücke mit Foto, Preis und Shop-Link sammeln und beim Kauf direkt in den Kleiderschrank übernehmen.
-- **Statistik** 📊 — Lieblingsstücke, meistgetragene Outfits und „Schrankhüter“, filterbar nach Jahr und Jahreszeit.
+- **Kleiderschrank** — Kleidungsstücke mit Foto, Kategorie, Art, Farben, Größe und Stil-Tags anlegen. Suche (auch nach Farbe und Stil), Sortierung, Filter und Mehrfachauswahl. Jede Karte hat ein Menü (⋯) mit allen Aktionen; Wischen nach links und langes Drücken sind Abkürzungen dafür.
+- **Outfits** — eigene Outfits und Vorschläge in getrennten Ansichten. Der regelbasierte Generator berücksichtigt Wetter von morgen, Temperatur, Farben, Kategorien und Stil-Konflikte. Outfits lassen sich als Favorit markieren und als „heute getragen“ eintragen (ein zweiter Tipp nimmt den Eintrag zurück).
+- **Wäsche** — Teile in den Wäschekorb legen (mit „Rückgängig“). Ein dezenter Tropfen auf der Karte zeigt anhand von Schwellwerten je Kategorie und Art, was gewaschen werden sollte. „Alles gewaschen“ leert den Korb in einem Schritt. Dazu eine Referenzseite mit gezeichneten Pflegesymbolen.
+- **Urlaub** — Reisen mit Zeitraum und Ziel anlegen, inklusive Wettervorhersage (Open-Meteo) und Outfit-Vorschlägen. Jede Reise hat ihre eigene Packliste zum Abhaken: Sie füllt sich aus den geplanten Outfits und lässt sich um einzelne Teile ergänzen.
+- **Wunschliste** — Wunsch-Kleidungsstücke mit Foto, Preis und Shop-Link sammeln und beim Kauf direkt in den Kleiderschrank übernehmen.
+- **Statistik** — Lieblingsstücke, meistgetragene Outfits und „Schrankhüter“, filterbar nach Jahr und Jahreszeit.
 - **Erinnerungen** — lokale Benachrichtigungen, wenn der Wäschekorb voll wird oder eine Reise bevorsteht.
-- **Einstellungen** ⚙️ — Wetter-Ort, optionaler remove.bg-Key, Datenschutz-Übersicht und „Alle Daten löschen“.
+- **Einstellungen** — Darstellung (automatisch / hell / dunkel), Wetter-Ort, optionaler remove.bg-Key, Datenschutz-Übersicht und „Alle Daten löschen“.
+- **Dark Mode** — folgt der Geräteeinstellung oder lässt sich fest wählen; alle Farbkombinationen erfüllen in beiden Modi WCAG AA.
 
 ## Tech-Stack
 
@@ -22,6 +23,7 @@ ohne Account und ohne Cloud-Backend.
 - `AsyncStorage` für Daten, `expo-file-system` für Fotos — bewusst rein lokal
 - `expo-secure-store` für den optionalen API-Key (Schlüsselbund / Keystore)
 - `react-native-gesture-handler` + `react-native-reanimated` für die Swipe-Gesten
+- `react-native-svg` für Icons und Pflegesymbole (keine Icon-Schriftart, keine Emojis)
 - [Open-Meteo](https://open-meteo.com) für Wetterdaten (kostenlos, kein API-Key nötig)
 - [remove.bg](https://www.remove.bg/api) optional zum Freistellen der Fotos
 
@@ -43,7 +45,7 @@ Fotos speichern funktioniert im Web nicht.
 
 Die App kann den Hintergrund von Kleidungsfotos automatisch entfernen. Dafür einen kostenlosen
 Key unter [remove.bg/api](https://www.remove.bg/api) erstellen (Free-Tier: 50 Bilder/Monat) und
-in der App unter **⚙️ Einstellungen → Fotos freistellen** eintragen.
+in der App unter **Einstellungen → Fotos freistellen** eintragen.
 
 Der Key wird ausschließlich verschlüsselt im Schlüsselbund (iOS) bzw. Keystore (Android) des
 Geräts gespeichert. Er steht bewusst **nicht** mehr in einer `.env`-Datei: `EXPO_PUBLIC_*`-Variablen
@@ -73,11 +75,22 @@ SDK 58 nicht beheben und betreffen im Wesentlichen die Build-Werkzeuge.
 ```bash
 npm run typecheck   # TypeScript prüfen
 npm test            # Unit-Tests (Jest)
+npm run icons       # Icon-Daten neu erzeugen (nach Änderungen in scripts/generate-icons.mjs)
 ```
 
-Die Tests decken Eingabe-Validierung, das Bereinigen gespeicherter Daten, Speichern/Laden,
-Bild-Verweise, Reise- und Trage-Logik sowie den Outfit-Generator ab.
+Die Tests decken Eingabe-Validierung, das Bereinigen und Umstellen gespeicherter Daten,
+Speichern/Laden, Bild-Verweise, Packlisten, Reise- und Trage-Logik sowie den Outfit-Generator ab.
+
+### Farben und Icons
+
+- Farben stehen als Tokens in `src/theme.ts` (je ein Satz für hell und dunkel). Styles werden mit
+  `makeStyles((theme) => …)` definiert und passen sich dem aktiven Farbschema an.
+- Icons kommen über `<Icon name="…" />` aus `src/ui/Icon.tsx`. Die Formen stammen aus
+  [Ionicons](https://ionic.io/ionicons) (MIT-Lizenz) und werden per `npm run icons` in
+  `src/ui/icons/ionicons.generated.ts` übernommen; Symbole für Kleidungsarten ohne passendes
+  Ionicon liegen in `src/ui/icons/custom.ts`. `@expo/vector-icons` wird bewusst nicht verwendet –
+  das Paket ist laut Expo-Dokumentation abgekündigt.
 
 ## Lizenz
 
-MIT — siehe [LICENSE](LICENSE).
+MIT — siehe [LICENSE](LICENSE). Die Icon-Formen stammen aus Ionicons (MIT License, © Ionic).

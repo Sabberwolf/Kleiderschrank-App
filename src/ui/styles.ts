@@ -1,8 +1,7 @@
-import { StyleSheet } from 'react-native';
-import { shadows, theme } from '../theme';
+import { makeStyles, shadows } from '../theme';
 
 /** Stile, die sich über mehrere Screens hinweg wiederholen. */
-export const ui = StyleSheet.create({
+export const useUi = makeStyles((theme) => ({
   screen: {
     flex: 1,
     backgroundColor: theme.colors.background,
@@ -35,6 +34,8 @@ export const ui = StyleSheet.create({
   card: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
     padding: theme.spacing.md,
     ...shadows.card,
   },
@@ -59,17 +60,27 @@ export const ui = StyleSheet.create({
     marginBottom: theme.spacing.md,
   },
   warningBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
     backgroundColor: theme.colors.dangerSoft,
     borderRadius: theme.radius.sm,
     padding: theme.spacing.sm + 2,
     marginTop: theme.spacing.md,
   },
   warningText: {
+    flex: 1,
     fontSize: theme.font.small,
     fontWeight: '600',
-    color: theme.colors.danger,
+    color: theme.colors.dangerText,
   },
   spacerTop: {
     marginTop: theme.spacing.lg,
   },
-});
+  /** Zeile aus kleinem Icon und Text, z. B. für Metadaten. */
+  iconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+}));

@@ -77,6 +77,22 @@ function sanitizeList<T extends { id: string }>(
   return result;
 }
 
+/**
+ * Frühere App-Versionen kannten nur einen einzigen, reise-unabhängigen Koffer
+ * (`packedForTrip` am Kleidungsstück). Liefert die IDs der dort eingepackten Teile, damit sie
+ * beim Laden auf die Packliste einer Reise umziehen können.
+ */
+export function readLegacyPackedItemIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const ids: string[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry) || entry.packedForTrip !== true) continue;
+    const id = asId(entry.id);
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
 export function sanitizeItems(raw: unknown): ClothingItem[] {
   return sanitizeList<ClothingItem>(raw, (entry, id) => {
     const category = asCategory(entry.category) ?? 'oberteil';
@@ -101,7 +117,6 @@ export function sanitizeItems(raw: unknown): ClothingItem[] {
       styles,
       size: cleanText(entry.size, LIMITS.size) || undefined,
       inLaundry: entry.inLaundry === true,
-      packedForTrip: entry.packedForTrip === true,
       lastWashedAt: asTimestamp(entry.lastWashedAt),
       createdAt: asTimestamp(entry.createdAt) ?? 0,
     };
@@ -135,6 +150,8 @@ export function sanitizeTrips(raw: unknown): Trip[] {
       startDate,
       endDate,
       outfitIds: asIdList(entry.outfitIds),
+      packItemIds: asIdList(entry.packItemIds),
+      packedItemIds: asIdList(entry.packedItemIds),
       packReminderNotificationId:
         typeof entry.packReminderNotificationId === 'string' &&
         entry.packReminderNotificationId.length <= 128
@@ -205,12 +222,20 @@ export function repairReferences(data: ClosetData): ClosetData {
   );
   const outfitIds = new Set(outfits.map((o) => o.id));
 
-  const trips = pruneReferences(
+  let trips = pruneReferences(
     data.trips,
     (t) => t.outfitIds,
     outfitIds,
     (t, ids) => ({ ...t, outfitIds: ids })
   );
+  trips = pruneReferences(trips, (t) => t.packItemIds, itemIds, (t, ids) => ({
+    ...t,
+    packItemIds: ids,
+  }));
+  trips = pruneReferences(trips, (t) => t.packedItemIds, itemIds, (t, ids) => ({
+    ...t,
+    packedItemIds: ids,
+  }));
 
   let wearLog = pruneReferences(
     data.wearLog,

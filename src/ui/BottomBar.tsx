@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { theme } from '../theme';
+import { makeStyles, useTheme } from '../theme';
 
 /** Fest am unteren Rand sitzende Aktionsleiste, die den sicheren Bereich respektiert. */
 export function BottomBar({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View style={[styles.bar, { paddingBottom: insets.bottom + theme.spacing.md }]}>
       {children}
@@ -13,7 +15,7 @@ export function BottomBar({ children }: { children: ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   bar: {
     paddingHorizontal: theme.spacing.md,
     paddingTop: theme.spacing.md,
@@ -22,4 +24,4 @@ const styles = StyleSheet.create({
     borderTopColor: theme.colors.border,
     gap: theme.spacing.sm,
   },
-});
+}));

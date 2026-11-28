@@ -1,22 +1,26 @@
 import { useCallback, useMemo } from 'react';
-import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Linking, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useCloset } from '../../src/context/ClosetContext';
 import { WishlistCard } from '../../src/components/WishlistCard';
 import { SwipeableRow } from '../../src/components/SwipeableRow';
-import { hapticSuccess } from '../../src/utils/haptics';
-import { formatPrice } from '../../src/utils/validation';
-import { theme } from '../../src/theme';
+import { hapticSelect, hapticSuccess } from '../../src/utils/haptics';
+import { formatPrice, getUrlHost, normalizeShopUrl } from '../../src/utils/validation';
+import { makeStyles, useTheme } from '../../src/theme';
+import { showActionSheet, type ActionSheetOption } from '../../src/ui/ActionSheet';
 import { EmptyState } from '../../src/ui/EmptyState';
 import { Fab } from '../../src/ui/Fab';
 import { LoadingView } from '../../src/ui/LoadingView';
-import { ui } from '../../src/ui/styles';
+import { useUi } from '../../src/ui/styles';
 import { useToast } from '../../src/ui/Toast';
 import type { WishlistItem } from '../../src/types';
 
 export default function WishlistScreen() {
   const { wishlist, buyWishlistItem, deleteWishlistItem, isLoading } = useCloset();
   const showToast = useToast();
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
 
   const totalPrice = useMemo(
     // In Cent summieren, damit sich keine Gleitkomma-Rundungsfehler aufaddieren.
@@ -60,6 +64,37 @@ export default function WishlistScreen() {
     [deleteWishlistItem]
   );
 
+  const handleMore = useCallback(
+    (item: WishlistItem) => {
+      hapticSelect();
+      // Nur geprüfte http(s)-Adressen anbieten - nie ungeprüfte Zeichenketten aus dem Speicher.
+      const url = item.link ? normalizeShopUrl(item.link) : null;
+      const options: ActionSheetOption[] = [
+        { label: 'Gekauft – in den Kleiderschrank', icon: 'cart', onPress: () => handleBuy(item) },
+      ];
+      if (url) {
+        options.push({
+          label: 'Im Shop ansehen',
+          detail: getUrlHost(url),
+          icon: 'open',
+          onPress: () => {
+            Linking.openURL(url).catch(() =>
+              Alert.alert('Fehler', 'Der Link konnte nicht geöffnet werden.')
+            );
+          },
+        });
+      }
+      options.push({
+        label: 'Von Wunschliste entfernen',
+        icon: 'trash',
+        destructive: true,
+        onPress: () => handleDelete(item),
+      });
+      showActionSheet({ title: item.name, options });
+    },
+    [handleBuy, handleDelete]
+  );
+
   const renderItem = useCallback(
     ({ item }: { item: WishlistItem }) => (
       <View style={ui.gridCell}>
@@ -68,14 +103,14 @@ export default function WishlistScreen() {
             {
               key: 'buy',
               label: 'Gekauft',
-              icon: '🛒',
+              icon: 'cart',
               color: theme.colors.success,
               onPress: () => handleBuy(item),
             },
             {
               key: 'delete',
               label: 'Löschen',
-              icon: '🗑️',
+              icon: 'trash',
               color: theme.colors.danger,
               onPress: () => handleDelete(item),
             },
@@ -86,11 +121,12 @@ export default function WishlistScreen() {
             onPress={() =>
               router.push({ pathname: '/wishlist-item/[id]', params: { id: item.id } })
             }
+            onMore={() => handleMore(item)}
           />
         </SwipeableRow>
       </View>
     ),
-    [handleBuy, handleDelete]
+    [ui, theme, handleBuy, handleDelete, handleMore]
   );
 
   if (isLoading) {
@@ -101,9 +137,9 @@ export default function WishlistScreen() {
     return (
       <View style={ui.screen}>
         <EmptyState
-          icon="💖"
+          icon="heartOutline"
           title="Deine Wunschliste ist leer"
-          description="Sammle hier Teile, die du dir wünschst – mit Foto, Preis und Shop-Link. Nach dem Kauf wandern sie mit einem Wisch in den Kleiderschrank."
+          description="Sammle hier Teile, die du dir wünschst – mit Foto, Preis und Shop-Link. Nach dem Kauf wandern sie direkt in den Kleiderschrank."
           actionLabel="Wunsch hinzufügen"
           onAction={() => router.push('/add-wishlist-item')}
         />
@@ -134,18 +170,17 @@ export default function WishlistScreen() {
             )}
           </View>
         }
-        ListFooterComponent={
-          <Text style={styles.swipeHint}>
-            Tipp: Karte nach links wischen für „Gekauft“ oder „Löschen“.
-          </Text>
-        }
       />
-      <Fab label="Wunsch" onPress={() => router.push('/add-wishlist-item')} />
+      <Fab
+        label="Wunsch"
+        accessibilityLabel="Wunsch hinzufügen"
+        onPress={() => router.push('/add-wishlist-item')}
+      />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   summary: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -162,13 +197,6 @@ const styles = StyleSheet.create({
   summaryValue: {
     fontSize: theme.font.heading,
     fontWeight: '800',
-    color: theme.colors.primaryDark,
+    color: theme.colors.primaryText,
   },
-  swipeHint: {
-    fontSize: theme.font.caption,
-    color: theme.colors.textMuted,
-    textAlign: 'center',
-    paddingHorizontal: theme.spacing.lg,
-    paddingTop: theme.spacing.sm,
-  },
-});
+}));
