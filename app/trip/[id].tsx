@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCloset } from '../../src/context/ClosetContext';
 import { DateField } from '../../src/components/DateField';
 import { OutfitItemsRow } from '../../src/components/OutfitItemsRow';
-import { findOverlappingTrips, toISODate } from '../../src/utils/tripUtils';
+import { SelectableOutfitCard } from '../../src/components/SelectableOutfitCard';
+import { useCommitOnUnmount } from '../../src/hooks/useCommitOnUnmount';
+import {
+  describeTripTiming,
+  findOverlappingTrips,
+  getTripDayCount,
+  parseISODate,
+  toISODate,
+} from '../../src/utils/tripUtils';
 import {
   generateOutfitSuggestions,
   isRainyOrSnowyWeatherCode,
@@ -20,85 +20,125 @@ import {
   type WeatherContext,
 } from '../../src/utils/outfitGenerator';
 import { hapticSuccess } from '../../src/utils/haptics';
+import { LIMITS } from '../../src/utils/validation';
 import {
   fetchDailyForecast,
   geocodeCity,
+  getForecastWindow,
   getWeatherInfo,
-  isWithinForecastRange,
   type DailyWeather,
 } from '../../src/services/weather';
 import { theme } from '../../src/theme';
-import type { ClothingItem, Outfit, Trip } from '../../src/types';
+import { Button } from '../../src/ui/Button';
+import { EmptyState } from '../../src/ui/EmptyState';
+import { FormScroll } from '../../src/ui/FormScroll';
+import { ui } from '../../src/ui/styles';
+import { TextField } from '../../src/ui/TextField';
+import { useToast } from '../../src/ui/Toast';
+import type { ClothingItem, Trip } from '../../src/types';
 
 type WeatherErrorKind = 'range' | 'notfound' | 'error' | null;
 
+const MAX_PACKING_LOOKS = 6;
+
 export default function TripDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { trips } = useCloset();
+  const { trips, isLoading } = useCloset();
   const trip = trips.find((t) => t.id === id);
+
+  if (isLoading) return null;
 
   if (!trip) {
     return (
-      <View style={styles.centered}>
-        <Text style={styles.mutedText}>Diese Reise existiert nicht mehr.</Text>
+      <View style={ui.screen}>
+        <EmptyState
+          icon="🫥"
+          title="Nicht mehr vorhanden"
+          description="Diese Reise existiert nicht mehr."
+          actionLabel="Zurück"
+          onAction={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+        />
       </View>
     );
   }
 
-  return <TripDetailContent trip={trip} />;
+  return <TripDetailContent key={trip.id} trip={trip} />;
 }
 
 function TripDetailContent({ trip }: { trip: Trip }) {
-  const { items, visibleItems, outfits, trips, updateTrip, deleteTrip, addOutfits, addItemsToVacation } =
+  const { itemsById, visibleItems, outfits, trips, updateTrip, deleteTrip, addOutfits, addItemsToVacation } =
     useCloset();
+  const showToast = useToast();
   const [name, setName] = useState(trip.name);
   const [destination, setDestination] = useState(trip.destination);
 
   const [forecast, setForecast] = useState<DailyWeather[] | null>(null);
+  const [forecastPlace, setForecastPlace] = useState('');
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState<WeatherErrorKind>(null);
+  const [weatherAttempt, setWeatherAttempt] = useState(0);
 
   const [packingSuggestions, setPackingSuggestions] = useState<OutfitSuggestion[] | null>(null);
-  const [packingSaving, setPackingSaving] = useState(false);
 
-  const startDate = new Date(`${trip.startDate}T00:00:00`);
-  const endDate = new Date(`${trip.endDate}T00:00:00`);
+  const startDate = parseISODate(trip.startDate);
+  const endDate = parseISODate(trip.endDate);
+  const dayCount = getTripDayCount(trip);
 
   const overlapping = useMemo(
     () => findOverlappingTrips(trips, trip.startDate, trip.endDate, trip.id),
     [trips, trip.startDate, trip.endDate, trip.id]
   );
 
-  function itemsForOutfit(itemIds: string[]): ClothingItem[] {
-    return itemIds
-      .map((itemId) => items.find((it) => it.id === itemId))
-      .filter((it): it is ClothingItem => Boolean(it));
+  const selectableOutfits = useMemo(
+    () =>
+      outfits
+        .map((outfit) => ({
+          outfit,
+          outfitItems: outfit.itemIds
+            .map((itemId) => itemsById.get(itemId))
+            .filter((it): it is ClothingItem => it !== undefined),
+        }))
+        .filter((entry) => entry.outfitItems.length > 0),
+    [outfits, itemsById]
+  );
+
+  function commitTextFields() {
+    const changes: Partial<Trip> = {};
+    if (name.trim() && name.trim() !== trip.name) changes.name = name;
+    if (destination.trim() !== trip.destination) changes.destination = destination;
+    if (Object.keys(changes).length > 0) updateTrip(trip.id, changes);
   }
+  useCommitOnUnmount(commitTextFields);
 
   useEffect(() => {
     let cancelled = false;
 
     async function loadWeather() {
+      setForecast(null);
+      setWeatherError(null);
       if (!trip.destination.trim()) {
-        setForecast(null);
-        setWeatherError(null);
+        setWeatherLoading(false);
         return;
       }
-      if (!isWithinForecastRange(trip.startDate)) {
-        setForecast(null);
+      // Nur den Teil der Reise abfragen, für den es überhaupt eine Vorhersage gibt.
+      const window = getForecastWindow(trip.startDate, trip.endDate);
+      if (!window) {
+        setWeatherLoading(false);
         setWeatherError('range');
         return;
       }
       setWeatherLoading(true);
-      setWeatherError(null);
       try {
         const geo = await geocodeCity(trip.destination);
+        if (cancelled) return;
         if (!geo) {
-          if (!cancelled) setWeatherError('notfound');
+          setWeatherError('notfound');
           return;
         }
-        const days = await fetchDailyForecast(geo.lat, geo.lon, trip.startDate, trip.endDate);
-        if (!cancelled) setForecast(days);
+        const days = await fetchDailyForecast(geo.lat, geo.lon, window.start, window.end);
+        if (cancelled) return;
+        setForecastPlace(geo.displayName);
+        setForecast(days);
       } catch {
         if (!cancelled) setWeatherError('error');
       } finally {
@@ -110,17 +150,17 @@ function TripDetailContent({ trip }: { trip: Trip }) {
     return () => {
       cancelled = true;
     };
-  }, [trip.destination, trip.startDate, trip.endDate]);
+  }, [trip.destination, trip.startDate, trip.endDate, weatherAttempt]);
 
   function handleDelete() {
-    Alert.alert('Reise löschen', 'Möchtest du diese Reise wirklich löschen?', [
+    Alert.alert('Reise löschen', `Möchtest du „${trip.name}“ wirklich löschen?`, [
       { text: 'Abbrechen', style: 'cancel' },
       {
         text: 'Löschen',
         style: 'destructive',
-        onPress: async () => {
-          await deleteTrip(trip.id);
+        onPress: () => {
           router.back();
+          deleteTrip(trip.id);
         },
       },
     ]);
@@ -134,73 +174,80 @@ function TripDetailContent({ trip }: { trip: Trip }) {
   }
 
   function generatePackingSuggestions() {
-    const dayCount =
-      Math.round((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    const outfitCount = Math.min(Math.max(dayCount, 1), 6);
+    const outfitCount = Math.min(dayCount, MAX_PACKING_LOOKS);
 
     let weatherContext: WeatherContext | undefined;
     if (forecast && forecast.length > 0) {
-      const avgMaxTemp =
-        forecast.reduce((sum, d) => sum + d.maxTemp, 0) / forecast.length;
+      const avgMaxTemp = forecast.reduce((sum, d) => sum + d.maxTemp, 0) / forecast.length;
       const worstDay =
         forecast.find((d) => isRainyOrSnowyWeatherCode(d.weatherCode)) ??
         forecast.reduce((coldest, d) => (d.maxTemp < coldest.maxTemp ? d : coldest), forecast[0]);
       weatherContext = { maxTemp: avgMaxTemp, weatherCode: worstDay.weatherCode };
     }
 
-    const suggestions = generateOutfitSuggestions(visibleItems, outfitCount, weatherContext);
-    setPackingSuggestions(suggestions);
+    setPackingSuggestions(generateOutfitSuggestions(visibleItems, outfitCount, weatherContext));
   }
 
-  async function acceptPackingSuggestions() {
+  function acceptPackingSuggestions() {
     if (!packingSuggestions || packingSuggestions.length === 0) return;
-    setPackingSaving(true);
-    try {
-      const newOutfitIds = await addOutfits(
-        packingSuggestions.map((suggestion, index) => ({
-          itemIds: suggestion.items.map((it) => it.id),
-          name: `${trip.name} – Look ${index + 1}`,
-        }))
-      );
-      const allItemIds = [
-        ...new Set(packingSuggestions.flatMap((s) => s.items.map((it) => it.id))),
-      ];
-      await addItemsToVacation(allItemIds);
-      await updateTrip(trip.id, { outfitIds: [...trip.outfitIds, ...newOutfitIds] });
-      setPackingSuggestions(null);
-      hapticSuccess();
-    } finally {
-      setPackingSaving(false);
-    }
+    const newOutfitIds = addOutfits(
+      packingSuggestions.map((suggestion, index) => ({
+        itemIds: suggestion.items.map((it) => it.id),
+        name: `${trip.name} – Look ${index + 1}`.slice(0, LIMITS.name),
+      }))
+    );
+    const allItemIds = [
+      ...new Set(packingSuggestions.flatMap((s) => s.items.map((it) => it.id))),
+    ];
+    addItemsToVacation(allItemIds);
+    updateTrip(trip.id, { outfitIds: [...trip.outfitIds, ...newOutfitIds] });
+    setPackingSuggestions(null);
+    hapticSuccess();
+    showToast(
+      `${newOutfitIds.length} Look${newOutfitIds.length === 1 ? '' : 's'} übernommen, ${
+        allItemIds.length
+      } Teile eingepackt`
+    );
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <FormScroll>
+      <View style={styles.summary}>
+        <Text style={styles.summaryTitle} numberOfLines={2}>
+          🧳 {trip.name}
+        </Text>
+        <Text style={styles.summaryMeta}>
+          {dayCount} Tag{dayCount === 1 ? '' : 'e'} · {describeTripTiming(trip)}
+        </Text>
+      </View>
+
       {overlapping.length > 0 && (
-        <View style={styles.warning}>
-          <Text style={styles.warningText}>
-            ⚠️ Überschneidet sich mit „{overlapping.map((t) => t.name).join(', ')}"
+        <View style={ui.warningBox}>
+          <Text style={ui.warningText}>
+            ⚠️ Überschneidet sich mit „{overlapping.map((t) => t.name).join('“, „')}“
           </Text>
         </View>
       )}
 
-      <Text style={styles.label}>Name</Text>
-      <TextInput
-        style={styles.input}
+      <TextField
+        label="Name"
         value={name}
         onChangeText={setName}
-        onBlur={() => updateTrip(trip.id, { name: name.trim() || trip.name })}
-        placeholderTextColor={theme.colors.textMuted}
+        onBlur={commitTextFields}
+        maxLength={LIMITS.name}
+        error={name.trim() ? null : 'Der Name darf nicht leer sein.'}
+        returnKeyType="done"
       />
 
-      <Text style={styles.label}>Ziel (für Wettervorhersage)</Text>
-      <TextInput
-        style={styles.input}
+      <TextField
+        label="Reiseziel (für die Wettervorhersage)"
         value={destination}
         onChangeText={setDestination}
-        onBlur={() => updateTrip(trip.id, { destination: destination.trim() })}
+        onBlur={commitTextFields}
         placeholder="z. B. Rom"
-        placeholderTextColor={theme.colors.textMuted}
+        maxLength={LIMITS.city}
+        autoCorrect={false}
+        returnKeyType="done"
       />
 
       <View style={styles.dateRow}>
@@ -221,178 +268,173 @@ function TripDetailContent({ trip }: { trip: Trip }) {
         </View>
       </View>
 
-      <Text style={styles.label}>Wettervorhersage</Text>
-      {weatherLoading && <Text style={styles.mutedText}>Lade Wettervorhersage…</Text>}
-      {!weatherLoading && weatherError === 'range' && (
-        <Text style={styles.mutedText}>
-          Wettervorhersage erst ab ca. 15 Tage vor Reisebeginn verfügbar.
+      <Text style={ui.label}>Wettervorhersage</Text>
+      {weatherLoading ? (
+        <View style={styles.inlineRow}>
+          <ActivityIndicator color={theme.colors.travel} />
+          <Text style={ui.muted}>Wettervorhersage wird geladen…</Text>
+        </View>
+      ) : !trip.destination.trim() ? (
+        <Text style={ui.muted}>Gib ein Reiseziel ein, um die Wettervorhersage zu sehen.</Text>
+      ) : weatherError === 'range' ? (
+        <Text style={ui.muted}>
+          Eine Vorhersage gibt es nur für die nächsten 16 Tage – diese Reise liegt außerhalb.
         </Text>
-      )}
-      {!weatherLoading && weatherError === 'notfound' && (
-        <Text style={styles.mutedText}>Ort „{trip.destination}" nicht gefunden.</Text>
-      )}
-      {!weatherLoading && weatherError === 'error' && (
-        <Text style={styles.mutedText}>Wettervorhersage konnte nicht geladen werden.</Text>
-      )}
-      {!weatherLoading && !trip.destination.trim() && (
-        <Text style={styles.mutedText}>Gib ein Ziel ein, um die Wettervorhersage zu sehen.</Text>
-      )}
-      {!weatherLoading && forecast && forecast.length > 0 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.weatherScroll}
-        >
-          {forecast.map((day) => {
-            const info = getWeatherInfo(day.weatherCode);
-            const dateObj = new Date(`${day.date}T00:00:00`);
-            const weekday = dateObj.toLocaleDateString('de-DE', { weekday: 'short' });
-            const dayMonth = dateObj.toLocaleDateString('de-DE', {
-              day: '2-digit',
-              month: '2-digit',
-            });
-            return (
-              <View key={day.date} style={styles.weatherCard}>
-                <Text style={styles.weatherWeekday}>{weekday}</Text>
-                <Text style={styles.weatherDate}>{dayMonth}</Text>
-                <Text style={styles.weatherIcon}>{info.icon}</Text>
-                <Text style={styles.weatherMaxTemp}>{day.maxTemp}°</Text>
-                <Text style={styles.weatherMinTemp}>{day.minTemp}°</Text>
-              </View>
-            );
-          })}
-        </ScrollView>
+      ) : weatherError === 'notfound' ? (
+        <Text style={ui.muted}>Der Ort „{trip.destination}“ wurde nicht gefunden.</Text>
+      ) : weatherError === 'error' ? (
+        <View style={styles.inlineRow}>
+          <Text style={[ui.muted, styles.flex]}>
+            Die Wettervorhersage konnte nicht geladen werden.
+          </Text>
+          <Button
+            label="Erneut"
+            variant="secondary"
+            size="sm"
+            onPress={() => setWeatherAttempt((n) => n + 1)}
+            accessibilityLabel="Wettervorhersage erneut laden"
+          />
+        </View>
+      ) : forecast && forecast.length > 0 ? (
+        <>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.weatherScroll}
+          >
+            {forecast.map((day) => {
+              const info = getWeatherInfo(day.weatherCode);
+              const dateObj = parseISODate(day.date);
+              const weekday = dateObj.toLocaleDateString('de-DE', { weekday: 'short' });
+              const dayMonth = dateObj.toLocaleDateString('de-DE', {
+                day: '2-digit',
+                month: '2-digit',
+              });
+              return (
+                <View
+                  key={day.date}
+                  style={styles.weatherCard}
+                  accessible
+                  accessibilityLabel={`${weekday} ${dayMonth}: ${info.label}, ${day.maxTemp} bis ${day.minTemp} Grad`}
+                >
+                  <Text style={styles.weatherWeekday}>{weekday}</Text>
+                  <Text style={styles.weatherDate}>{dayMonth}</Text>
+                  <Text style={styles.weatherIcon}>{info.icon}</Text>
+                  <Text style={styles.weatherMaxTemp}>{day.maxTemp}°</Text>
+                  <Text style={styles.weatherMinTemp}>{day.minTemp}°</Text>
+                </View>
+              );
+            })}
+          </ScrollView>
+          <Text style={[ui.hint, styles.forecastNote]}>
+            {forecastPlace ? `Vorhersage für ${forecastPlace}` : 'Vorhersage'}
+            {forecast.length < dayCount ? ` · ${forecast.length} von ${dayCount} Reisetagen verfügbar` : ''}
+          </Text>
+        </>
+      ) : (
+        <Text style={ui.muted}>Für diesen Zeitraum liegt keine Vorhersage vor.</Text>
       )}
 
-      <Text style={styles.label}>Packliste</Text>
+      <Text style={ui.label}>Packliste</Text>
       {!packingSuggestions ? (
-        <Pressable style={styles.packButton} onPress={generatePackingSuggestions}>
-          <Text style={styles.packButtonText}>📦 Packliste automatisch vorschlagen</Text>
-        </Pressable>
+        <Button
+          label="Packliste vorschlagen"
+          icon="📦"
+          variant="travel"
+          onPress={generatePackingSuggestions}
+        />
       ) : packingSuggestions.length === 0 ? (
-        <Text style={styles.mutedText}>
-          Nicht genug Kleidungsstücke für einen Vorschlag. Füge z. B. Oberteile, Hosen und
-          Schuhe hinzu.
+        <Text style={ui.muted}>
+          Für einen Vorschlag fehlen passende Kleidungsstücke. Füge z. B. Oberteile, Hosen und
+          Schuhe hinzu – Teile in der Wäsche werden nicht berücksichtigt.
         </Text>
       ) : (
         <View>
-          <Text style={styles.mutedText}>
+          <Text style={[ui.muted, styles.packIntro]}>
             Vorschlag für {packingSuggestions.length} Look
             {packingSuggestions.length === 1 ? '' : 's'}
-            {forecast && forecast.length > 0 ? ' · berücksichtigt das Wetter vor Ort' : ''}
+            {forecast && forecast.length > 0 ? ' · abgestimmt auf das Wetter vor Ort' : ''}
           </Text>
           {packingSuggestions.map((suggestion, index) => (
-            <View key={suggestion.key} style={styles.outfitCard}>
-              <Text style={styles.outfitName}>Look {index + 1}</Text>
+            <View key={suggestion.key} style={[ui.card, styles.lookCard]}>
+              <Text style={styles.lookName}>Look {index + 1}</Text>
               <OutfitItemsRow items={suggestion.items} />
             </View>
           ))}
           <View style={styles.packActionsRow}>
-            <Pressable
-              style={styles.packSecondaryButton}
+            <Button
+              label="Neu vorschlagen"
+              icon="🔀"
+              variant="secondary"
+              size="sm"
+              style={styles.flex}
               onPress={generatePackingSuggestions}
-              disabled={packingSaving}
-            >
-              <Text style={styles.packSecondaryButtonText}>🔀 Neu vorschlagen</Text>
-            </Pressable>
-            <Pressable
-              style={styles.packSecondaryButton}
+            />
+            <Button
+              label="Verwerfen"
+              variant="secondary"
+              size="sm"
+              style={styles.flex}
               onPress={() => setPackingSuggestions(null)}
-              disabled={packingSaving}
-            >
-              <Text style={styles.packSecondaryButtonText}>Verwerfen</Text>
-            </Pressable>
+            />
           </View>
-          <Pressable
-            style={[styles.packButton, packingSaving && styles.packButtonDisabled]}
+          <Button
+            label="Übernehmen & einpacken"
+            icon="✅"
+            variant="travel"
             onPress={acceptPackingSuggestions}
-            disabled={packingSaving}
-          >
-            <Text style={styles.packButtonText}>
-              {packingSaving ? 'Speichert…' : '✅ Übernehmen & einpacken'}
-            </Text>
-          </Pressable>
+          />
         </View>
       )}
 
-      <Text style={styles.label}>Outfits für diese Reise</Text>
-      {outfits.length === 0 ? (
-        <Text style={styles.mutedText}>Noch keine gespeicherten Outfits vorhanden.</Text>
+      <Text style={ui.label}>
+        Outfits für diese Reise{trip.outfitIds.length > 0 ? ` (${trip.outfitIds.length})` : ''}
+      </Text>
+      {selectableOutfits.length === 0 ? (
+        <Text style={ui.muted}>
+          Noch keine gespeicherten Outfits vorhanden. Lass dir oben eine Packliste vorschlagen
+          oder erstelle Outfits im Tab „Outfits“.
+        </Text>
       ) : (
-        outfits.map((outfit: Outfit) => {
-          const selected = trip.outfitIds.includes(outfit.id);
-          const outfitItems = itemsForOutfit(outfit.itemIds);
-          if (outfitItems.length === 0) return null;
-          const hasLaundryItem = outfitItems.some((it) => it.inLaundry);
-          return (
-            <Pressable
-              key={outfit.id}
-              style={[styles.outfitCard, selected && styles.outfitCardSelected]}
-              onPress={() => toggleOutfit(outfit.id)}
-            >
-              {outfit.name ? <Text style={styles.outfitName}>{outfit.name}</Text> : null}
-              {hasLaundryItem && (
-                <Text style={styles.laundryHint}>🧺 Ein Teil ist in der Wäsche</Text>
-              )}
-              <OutfitItemsRow items={outfitItems} />
-            </Pressable>
-          );
-        })
+        selectableOutfits.map(({ outfit, outfitItems }) => (
+          <SelectableOutfitCard
+            key={outfit.id}
+            name={outfit.name}
+            items={outfitItems}
+            selected={trip.outfitIds.includes(outfit.id)}
+            onPress={() => toggleOutfit(outfit.id)}
+          />
+        ))
       )}
 
-      <Pressable style={styles.deleteButton} onPress={handleDelete}>
-        <Text style={styles.deleteButtonText}>Reise löschen</Text>
-      </Pressable>
-    </ScrollView>
+      <Button
+        label="Reise löschen"
+        variant="dangerOutline"
+        onPress={handleDelete}
+        style={styles.deleteButton}
+      />
+    </FormScroll>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  flex: {
     flex: 1,
-    backgroundColor: theme.colors.background,
   },
-  centered: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: theme.spacing.xl,
-  },
-  mutedText: {
-    color: theme.colors.textMuted,
-    fontSize: 13,
-  },
-  content: {
+  summary: {
+    backgroundColor: theme.colors.travelSoft,
+    borderRadius: theme.radius.md,
     padding: theme.spacing.md,
-    paddingBottom: theme.spacing.xl,
   },
-  warning: {
-    backgroundColor: '#FCE9E7',
-    borderRadius: theme.radius.sm,
-    padding: theme.spacing.sm,
-    marginBottom: theme.spacing.md,
-  },
-  warningText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: theme.colors.danger,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '600',
+  summaryTitle: {
+    fontSize: theme.font.title,
+    fontWeight: '800',
     color: theme.colors.text,
-    marginBottom: theme.spacing.sm,
-    marginTop: theme.spacing.sm,
   },
-  input: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.sm,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    fontSize: 15,
-    color: theme.colors.text,
+  summaryMeta: {
+    marginTop: 2,
+    fontSize: theme.font.small,
+    color: theme.colors.textMuted,
   },
   dateRow: {
     flexDirection: 'row',
@@ -401,105 +443,68 @@ const styles = StyleSheet.create({
   dateCol: {
     flex: 1,
   },
+  inlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm + 4,
+  },
   weatherScroll: {
     gap: theme.spacing.sm,
     paddingVertical: theme.spacing.xs,
   },
   weatherCard: {
-    width: 84,
+    width: 66,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
     alignItems: 'center',
-    backgroundColor: theme.colors.travel,
-    borderRadius: theme.radius.lg,
-    paddingVertical: theme.spacing.md,
+    paddingVertical: theme.spacing.sm + 2,
   },
   weatherWeekday: {
-    color: '#FFFFFF',
+    fontSize: theme.font.caption,
     fontWeight: '700',
-    fontSize: 13,
+    color: theme.colors.text,
   },
   weatherDate: {
-    color: 'rgba(255,255,255,0.85)',
     fontSize: 11,
+    color: theme.colors.textMuted,
     marginBottom: theme.spacing.xs,
   },
   weatherIcon: {
-    fontSize: 26,
+    fontSize: 24,
     marginBottom: theme.spacing.xs,
   },
   weatherMaxTemp: {
-    color: '#FFFFFF',
+    fontSize: theme.font.body,
     fontWeight: '700',
-    fontSize: 16,
+    color: theme.colors.text,
   },
   weatherMinTemp: {
-    color: 'rgba(255,255,255,0.75)',
-    fontSize: 13,
+    fontSize: theme.font.caption,
+    color: theme.colors.textMuted,
   },
-  outfitCard: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    borderWidth: 2,
-    borderColor: theme.colors.border,
-    padding: theme.spacing.md,
-    marginBottom: theme.spacing.sm,
+  forecastNote: {
+    marginTop: theme.spacing.sm,
   },
-  outfitCardSelected: {
-    borderColor: theme.colors.primary,
+  packIntro: {
+    marginBottom: theme.spacing.sm + 4,
   },
-  outfitName: {
-    fontSize: 14,
+  lookCard: {
+    marginBottom: theme.spacing.sm + 4,
+  },
+  lookName: {
+    fontSize: theme.font.small,
     fontWeight: '700',
     color: theme.colors.text,
     marginBottom: theme.spacing.sm,
-  },
-  laundryHint: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: theme.colors.danger,
-    marginBottom: theme.spacing.sm,
-  },
-  packButton: {
-    backgroundColor: theme.colors.travel,
-    borderRadius: theme.radius.pill,
-    paddingVertical: theme.spacing.md,
-    alignItems: 'center',
-    marginTop: theme.spacing.sm,
-  },
-  packButtonDisabled: {
-    opacity: 0.6,
-  },
-  packButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
   },
   packActionsRow: {
     flexDirection: 'row',
     gap: theme.spacing.sm,
-    marginTop: theme.spacing.xs,
-  },
-  packSecondaryButton: {
-    flex: 1,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.pill,
-    paddingVertical: theme.spacing.sm,
-    alignItems: 'center',
-  },
-  packSecondaryButtonText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.colors.text,
+    marginBottom: theme.spacing.sm,
   },
   deleteButton: {
     marginTop: theme.spacing.xl,
-    alignItems: 'center',
-    paddingVertical: theme.spacing.md,
-  },
-  deleteButtonText: {
-    color: theme.colors.danger,
-    fontWeight: '600',
-    fontSize: 15,
   },
 });

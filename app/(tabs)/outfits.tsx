@@ -1,29 +1,42 @@
 import { useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useCloset } from '../../src/context/ClosetContext';
-import { generateOutfitSuggestions, type OutfitSuggestion } from '../../src/utils/outfitGenerator';
+import {
+  generateOutfitSuggestions,
+  outfitSignature,
+  type OutfitSuggestion,
+} from '../../src/utils/outfitGenerator';
 import { OutfitItemsRow } from '../../src/components/OutfitItemsRow';
 import { TomorrowWeather } from '../../src/components/TomorrowWeather';
 import { useTomorrowWeather } from '../../src/hooks/useTomorrowWeather';
-import { hapticSuccess } from '../../src/utils/haptics';
+import { hapticSelect, hapticSuccess } from '../../src/utils/haptics';
+import { toISODate } from '../../src/utils/tripUtils';
 import { theme } from '../../src/theme';
-import type { ClothingItem } from '../../src/types';
+import { Button } from '../../src/ui/Button';
+import { EmptyState } from '../../src/ui/EmptyState';
+import { LoadingView } from '../../src/ui/LoadingView';
+import { ui } from '../../src/ui/styles';
+import { useToast } from '../../src/ui/Toast';
+import type { ClothingItem, Outfit } from '../../src/types';
 
 export default function OutfitsScreen() {
   const {
-    items,
+    itemsById,
     visibleItems,
     outfits,
+    wearLog,
     homeCity,
     addOutfit,
     toggleFavoriteOutfit,
     deleteOutfit,
-    logWear,
+    toggleWornToday,
     isLoading,
   } = useCloset();
+  const showToast = useToast();
   const [seed, setSeed] = useState(0);
-  const { weather } = useTomorrowWeather(homeCity);
+  const weatherState = useTomorrowWeather(homeCity);
+  const { weather } = weatherState;
 
   const suggestions = useMemo<OutfitSuggestion[]>(
     () =>
@@ -32,268 +45,280 @@ export default function OutfitsScreen() {
         6,
         weather ? { maxTemp: weather.maxTemp, weatherCode: weather.weatherCode } : undefined
       ),
+    // `seed` ist kein Eingabewert, sondern löst bewusst ein erneutes Mischen aus.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [visibleItems, seed, weather]
   );
 
-  const savedOutfits = useMemo(
-    () =>
-      [...outfits].sort(
-        (a, b) => Number(b.isFavorite) - Number(a.isFavorite) || b.createdAt - a.createdAt
-      ),
+  const savedSignatures = useMemo(
+    () => new Set(outfits.map((o) => outfitSignature(o.itemIds))),
     [outfits]
   );
 
-  function itemsForOutfit(itemIds: string[]): ClothingItem[] {
-    return itemIds
-      .map((id) => items.find((it) => it.id === id))
-      .filter((it): it is ClothingItem => Boolean(it));
+  const savedOutfits = useMemo(() => {
+    const sorted = [...outfits].sort(
+      (a, b) => Number(b.isFavorite) - Number(a.isFavorite) || b.createdAt - a.createdAt
+    );
+    return sorted
+      .map((outfit) => ({
+        outfit,
+        outfitItems: outfit.itemIds
+          .map((id) => itemsById.get(id))
+          .filter((it): it is ClothingItem => it !== undefined),
+      }))
+      .filter((entry) => entry.outfitItems.length > 0);
+  }, [outfits, itemsById]);
+
+  const wornTodayOutfitIds = useMemo(() => {
+    const today = toISODate(new Date());
+    return new Set(
+      wearLog.filter((e) => e.date === today && e.outfitId).map((e) => e.outfitId as string)
+    );
+  }, [wearLog]);
+
+  function handleSaveSuggestion(suggestion: OutfitSuggestion) {
+    hapticSuccess();
+    addOutfit(suggestion.items.map((i) => i.id));
+    showToast('Outfit gespeichert');
   }
 
-  if (isLoading) {
-    return (
-      <View style={styles.centered}>
-        <Text style={styles.mutedText}>Lade Outfits…</Text>
-      </View>
+  function handleToggleWorn(outfit: Outfit) {
+    const nowWorn = toggleWornToday(outfit.itemIds, outfit.id);
+    if (nowWorn) {
+      hapticSuccess();
+      showToast('Als heute getragen eingetragen');
+    } else {
+      hapticSelect();
+      showToast('Eintrag für heute entfernt');
+    }
+  }
+
+  function handleDelete(outfit: Outfit) {
+    Alert.alert(
+      'Outfit löschen',
+      `${outfit.name ? `„${outfit.name}“` : 'Dieses Outfit'} wirklich löschen? Die Kleidungsstücke bleiben erhalten.`,
+      [
+        { text: 'Abbrechen', style: 'cancel' },
+        { text: 'Löschen', style: 'destructive', onPress: () => deleteOutfit(outfit.id) },
+      ]
     );
   }
 
+  if (isLoading) {
+    return <LoadingView label="Outfits werden geladen…" />;
+  }
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <TomorrowWeather />
+    <ScrollView
+      style={ui.screen}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
+      <TomorrowWeather state={weatherState} />
 
       <View style={styles.topButtonsRow}>
-        <Pressable
-          style={[styles.createButton, styles.topButtonFlex]}
+        <Button
+          label="Outfit erstellen"
+          icon="+"
+          style={styles.topButton}
           onPress={() => router.push('/create-outfit')}
-        >
-          <Text style={styles.createButtonText}>+ Outfit erstellen</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.statsButton, styles.topButtonFlex]}
+        />
+        <Button
+          label="Statistik"
+          icon="📊"
+          variant="secondary"
+          style={styles.topButton}
           onPress={() => router.push('/statistics')}
-        >
-          <Text style={styles.statsButtonText}>📊 Statistik</Text>
-        </Pressable>
+        />
       </View>
 
       <View style={styles.headerRow}>
-        <Text style={styles.sectionTitle}>Vorschläge für heute</Text>
-        <Pressable style={styles.refreshButton} onPress={() => setSeed((s) => s + 1)}>
-          <Text style={styles.refreshButtonText}>🔀 Neu mischen</Text>
-        </Pressable>
+        <Text style={ui.sectionTitle}>Vorschläge für dich</Text>
+        {suggestions.length > 0 && (
+          <Button
+            label="Neu mischen"
+            icon="🔀"
+            variant="secondary"
+            size="sm"
+            onPress={() => {
+              hapticSelect();
+              setSeed((s) => s + 1);
+            }}
+          />
+        )}
       </View>
-      {weather && (
-        <Text style={styles.weatherHint}>
-          {weather.icon} Berücksichtigt das Wetter von morgen ({weather.maxTemp}°)
+      {weather && suggestions.length > 0 && (
+        <Text style={[ui.hint, styles.weatherHint]}>
+          {weather.icon} Abgestimmt auf das Wetter von morgen ({weather.maxTemp}°)
         </Text>
       )}
 
       {suggestions.length === 0 ? (
-        <Text style={styles.emptyText}>
-          Noch nicht genug Kleidungsstücke für Vorschläge. Füge z. B. ein Oberteil, eine
-          Hose und Schuhe hinzu.
-        </Text>
+        <EmptyState
+          compact
+          icon="✨"
+          title="Noch keine Vorschläge möglich"
+          description="Für Vorschläge braucht es mindestens ein Oberteil mit Hose oder Rock – oder ein Kleid."
+          actionLabel="Kleidungsstück hinzufügen"
+          onAction={() => router.push('/add-item')}
+        />
       ) : (
-        suggestions.map((suggestion) => (
-          <View key={suggestion.key} style={styles.outfitCard}>
-            <OutfitItemsRow items={suggestion.items} />
-            <Pressable
-              style={styles.saveOutfitButton}
-              onPress={() => addOutfit(suggestion.items.map((i) => i.id))}
-            >
-              <Text style={styles.saveOutfitButtonText}>💾 Outfit speichern</Text>
-            </Pressable>
-          </View>
-        ))
+        suggestions.map((suggestion) => {
+          const alreadySaved = savedSignatures.has(suggestion.key);
+          return (
+            <View key={suggestion.key} style={[ui.card, styles.outfitCard]}>
+              <OutfitItemsRow items={suggestion.items} />
+              <Button
+                label={alreadySaved ? 'Gespeichert' : 'Outfit speichern'}
+                icon={alreadySaved ? '✓' : '💾'}
+                variant="secondary"
+                size="sm"
+                disabled={alreadySaved}
+                style={styles.cardButton}
+                onPress={() => handleSaveSuggestion(suggestion)}
+              />
+            </View>
+          );
+        })
       )}
 
-      <Text style={[styles.sectionTitle, styles.favoritesTitle]}>Gespeicherte Outfits</Text>
+      <Text style={[ui.sectionTitle, styles.savedTitle]}>
+        Gespeicherte Outfits{savedOutfits.length > 0 ? ` (${savedOutfits.length})` : ''}
+      </Text>
       {savedOutfits.length === 0 ? (
-        <Text style={styles.emptyText}>Noch keine Outfits gespeichert.</Text>
-      ) : (
-        <FlatList
-          data={savedOutfits}
-          scrollEnabled={false}
-          keyExtractor={(o) => o.id}
-          renderItem={({ item: outfit }) => {
-            const outfitItems = itemsForOutfit(outfit.itemIds);
-            if (outfitItems.length === 0) return null;
-            const hasLaundryItem = outfitItems.some((it) => it.inLaundry);
-            return (
-              <View style={styles.outfitCard}>
-                {outfit.name ? <Text style={styles.outfitName}>{outfit.name}</Text> : null}
-                {hasLaundryItem && (
-                  <Text style={styles.laundryHint}>🧺 Ein Teil ist in der Wäsche</Text>
-                )}
-                <OutfitItemsRow items={outfitItems} />
-                <Pressable
-                  style={styles.wornButton}
-                  onPress={() => {
-                    hapticSuccess();
-                    logWear(outfit.itemIds, outfit.id);
-                  }}
-                >
-                  <Text style={styles.wornButtonText}>👕 Heute getragen</Text>
-                </Pressable>
-                <View style={styles.favoriteActions}>
-                  <Pressable onPress={() => toggleFavoriteOutfit(outfit.id)}>
-                    <Text style={styles.favoriteActionText}>
-                      {outfit.isFavorite ? '★ Favorit' : '☆ Favorisieren'}
-                    </Text>
-                  </Pressable>
-                  <Pressable onPress={() => deleteOutfit(outfit.id)}>
-                    <Text style={[styles.favoriteActionText, { color: theme.colors.danger }]}>
-                      Löschen
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            );
-          }}
+        <EmptyState
+          compact
+          icon="👗"
+          title="Noch keine Outfits gespeichert"
+          description="Speichere einen Vorschlag oder stelle dein eigenes Outfit zusammen."
         />
+      ) : (
+        savedOutfits.map(({ outfit, outfitItems }) => {
+          const hasLaundryItem = outfitItems.some((it) => it.inLaundry);
+          const wornToday = wornTodayOutfitIds.has(outfit.id);
+          return (
+            <View key={outfit.id} style={[ui.card, styles.outfitCard]}>
+              <View style={styles.outfitHeader}>
+                <Text style={styles.outfitName} numberOfLines={1}>
+                  {outfit.name || 'Outfit ohne Namen'}
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    hapticSelect();
+                    toggleFavoriteOutfit(outfit.id);
+                  }}
+                  hitSlop={12}
+                  accessibilityRole="button"
+                  accessibilityLabel={outfit.isFavorite ? 'Favorit entfernen' : 'Als Favorit markieren'}
+                  accessibilityState={{ selected: outfit.isFavorite }}
+                >
+                  <Text style={[styles.star, outfit.isFavorite && styles.starActive]}>
+                    {outfit.isFavorite ? '★' : '☆'}
+                  </Text>
+                </Pressable>
+              </View>
+              {hasLaundryItem && (
+                <Text style={styles.laundryHint}>🧺 Mindestens ein Teil ist in der Wäsche</Text>
+              )}
+              <OutfitItemsRow items={outfitItems} />
+              <View style={styles.outfitActions}>
+                <Button
+                  label={wornToday ? 'Heute getragen' : 'Heute getragen?'}
+                  icon={wornToday ? '✓' : '👕'}
+                  variant={wornToday ? 'success' : 'secondary'}
+                  size="sm"
+                  style={styles.wornButton}
+                  onPress={() => handleToggleWorn(outfit)}
+                  selected={wornToday}
+                  accessibilityHint={
+                    wornToday ? 'Antippen, um den Eintrag zu entfernen' : undefined
+                  }
+                />
+                <Button
+                  label="Löschen"
+                  variant="dangerGhost"
+                  size="sm"
+                  onPress={() => handleDelete(outfit)}
+                  accessibilityLabel="Outfit löschen"
+                />
+              </View>
+            </View>
+          );
+        })
       )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  centered: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mutedText: {
-    color: theme.colors.textMuted,
-  },
   content: {
     padding: theme.spacing.md,
-    paddingBottom: theme.spacing.xl,
+    paddingBottom: theme.spacing.xl * 2,
   },
   topButtonsRow: {
     flexDirection: 'row',
     gap: theme.spacing.sm,
     marginBottom: theme.spacing.lg,
   },
-  topButtonFlex: {
+  topButton: {
     flex: 1,
-  },
-  createButton: {
-    backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.pill,
-    paddingVertical: theme.spacing.md,
-    alignItems: 'center',
-  },
-  createButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 15,
-  },
-  statsButton: {
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.pill,
-    paddingVertical: theme.spacing.md,
-    alignItems: 'center',
-  },
-  statsButtonText: {
-    color: theme.colors.text,
-    fontWeight: '700',
-    fontSize: 15,
-  },
-  wornButton: {
-    marginTop: theme.spacing.sm,
-    alignSelf: 'flex-start',
-    backgroundColor: theme.colors.background,
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-  },
-  wornButtonText: {
-    color: theme.colors.text,
-    fontWeight: '600',
-    fontSize: 12,
+    paddingHorizontal: theme.spacing.sm,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.sm,
     marginBottom: theme.spacing.sm,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: theme.colors.text,
-  },
-  favoritesTitle: {
-    marginTop: theme.spacing.lg,
-    marginBottom: theme.spacing.sm,
-  },
-  refreshButton: {
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-  },
-  refreshButtonText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.colors.text,
-  },
-  emptyText: {
-    color: theme.colors.textMuted,
-    fontSize: 14,
-    lineHeight: 20,
+    minHeight: 38,
   },
   weatherHint: {
-    fontSize: 12,
-    color: theme.colors.textMuted,
-    marginBottom: theme.spacing.sm,
-  },
-  outfitCard: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    padding: theme.spacing.md,
     marginBottom: theme.spacing.md,
   },
-  outfitName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: theme.colors.text,
+  outfitCard: {
+    marginBottom: theme.spacing.sm + 4,
+  },
+  cardButton: {
+    marginTop: theme.spacing.md,
+    alignSelf: 'flex-start',
+  },
+  savedTitle: {
+    marginTop: theme.spacing.lg,
+    marginBottom: theme.spacing.md,
+  },
+  outfitHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
     marginBottom: theme.spacing.sm,
   },
+  outfitName: {
+    flex: 1,
+    fontSize: theme.font.body,
+    fontWeight: '700',
+    color: theme.colors.text,
+  },
+  star: {
+    fontSize: 24,
+    color: theme.colors.textMuted,
+  },
+  starActive: {
+    color: theme.colors.warning,
+  },
   laundryHint: {
-    fontSize: 12,
+    fontSize: theme.font.caption,
     fontWeight: '600',
     color: theme.colors.danger,
     marginBottom: theme.spacing.sm,
   },
-  saveOutfitButton: {
-    marginTop: theme.spacing.sm,
-    alignSelf: 'flex-start',
-  },
-  saveOutfitButtonText: {
-    color: theme.colors.primary,
-    fontWeight: '600',
-    fontSize: 13,
-  },
-  favoriteActions: {
+  outfitActions: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: theme.spacing.sm,
+    marginTop: theme.spacing.md,
   },
-  favoriteActionText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.colors.text,
+  wornButton: {
+    alignSelf: 'flex-start',
   },
 });

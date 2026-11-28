@@ -17,7 +17,7 @@ interface Props {
   children: React.ReactNode;
 }
 
-const ACTION_WIDTH = 56;
+const ACTION_WIDTH = 64;
 
 export function SwipeableRow({ actions, children }: Props) {
   const swipeableRef = useRef<ComponentRef<typeof Swipeable>>(null);
@@ -35,15 +35,21 @@ export function SwipeableRow({ actions, children }: Props) {
           {actions.map((action) => (
             <Pressable
               key={action.key}
+              accessibilityRole="button"
+              accessibilityLabel={action.label}
               onPress={() => {
                 hapticAction();
-                action.onPress();
                 swipeableRef.current?.close();
+                action.onPress();
               }}
-              style={[styles.actionButton, { backgroundColor: action.color }]}
+              style={({ pressed }) => [
+                styles.actionButton,
+                { backgroundColor: action.color },
+                pressed && styles.actionPressed,
+              ]}
             >
               <Text style={styles.actionIcon}>{action.icon}</Text>
-              <Text style={styles.actionLabel} numberOfLines={1}>
+              <Text style={styles.actionLabel} numberOfLines={1} adjustsFontSizeToFit>
                 {action.label}
               </Text>
             </Pressable>
@@ -64,6 +70,7 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     borderRadius: theme.radius.md,
     overflow: 'hidden',
+    marginLeft: 6,
   },
   actionButton: {
     flex: 1,
@@ -72,12 +79,15 @@ const styles = StyleSheet.create({
     gap: 2,
     paddingHorizontal: 4,
   },
+  actionPressed: {
+    opacity: 0.8,
+  },
   actionIcon: {
-    fontSize: 18,
+    fontSize: 20,
   },
   actionLabel: {
     color: '#FFFFFF',
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '700',
     textAlign: 'center',
   },

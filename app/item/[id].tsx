@@ -1,58 +1,88 @@
 import { useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View, Pressable } from 'react-native';
-import { Image } from 'expo-image';
-import * as ImagePicker from 'expo-image-picker';
+import { Alert, StyleSheet, Switch, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCloset } from '../../src/context/ClosetContext';
-import { CATEGORIES } from '../../src/data/categories';
-import { COLOR_PALETTE } from '../../src/data/colors';
-import { getSubcategories } from '../../src/data/subcategories';
-import { STYLES } from '../../src/data/styles';
-import { CategoryChip } from '../../src/components/CategoryChip';
-import { ColorSwatch } from '../../src/components/ColorSwatch';
+import { ItemAttributeFields } from '../../src/components/ItemAttributeFields';
+import { useCommitOnUnmount } from '../../src/hooks/useCommitOnUnmount';
 import { deleteImage, saveImagePermanently } from '../../src/storage/imageStorage';
-import { hapticSuccess } from '../../src/utils/haptics';
 import { theme } from '../../src/theme';
+import { Button } from '../../src/ui/Button';
+import { EmptyState } from '../../src/ui/EmptyState';
+import { FormScroll } from '../../src/ui/FormScroll';
+import { PhotoPicker } from '../../src/ui/PhotoPicker';
+import { ui } from '../../src/ui/styles';
+import { TextField } from '../../src/ui/TextField';
+import { hapticSelect, hapticSuccess } from '../../src/utils/haptics';
+import { promptForImage } from '../../src/utils/imagePicker';
+import { daysBetween, toISODate } from '../../src/utils/tripUtils';
+import { LIMITS } from '../../src/utils/validation';
 import {
-  getWashUrgency,
-  getWearsSinceWash,
+  getWashUrgencyForWears,
   WASH_URGENCY_COLORS,
   WASH_URGENCY_LABELS,
 } from '../../src/utils/washUrgency';
+import { findWearEntryForDay, getWearInfo } from '../../src/utils/wearStats';
 import type { ClothingItem } from '../../src/types';
+
+function describeLastWorn(lastWornAt: number | null): string {
+  if (lastWornAt === null) return 'noch nie';
+  const days = daysBetween(toISODate(new Date(lastWornAt)), toISODate(new Date()));
+  if (days <= 0) return 'heute';
+  if (days === 1) return 'gestern';
+  return `vor ${days} Tagen`;
+}
 
 export default function ItemDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { items } = useCloset();
-  const item = items.find((it) => it.id === id);
+  const { itemsById, isLoading } = useCloset();
+  const item = typeof id === 'string' ? itemsById.get(id) : undefined;
+
+  if (isLoading) return null;
 
   if (!item) {
     return (
-      <View style={styles.centered}>
-        <Text style={styles.mutedText}>Dieses Kleidungsstück existiert nicht mehr.</Text>
+      <View style={ui.screen}>
+        <EmptyState
+          icon="🫥"
+          title="Nicht mehr vorhanden"
+          description="Dieses Kleidungsstück existiert nicht mehr."
+          actionLabel="Zurück"
+          onAction={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+        />
       </View>
     );
   }
 
-  return <ItemDetailContent item={item} />;
+  return <ItemDetailContent key={item.id} item={item} />;
 }
 
 function ItemDetailContent({ item }: { item: ClothingItem }) {
-  const { updateItem, deleteItem, toggleLaundry, togglePacked, logWear, wearLog } = useCloset();
+  const { updateItem, deleteItem, toggleLaundry, togglePacked, toggleWornToday, wearLog, wearIndex } =
+    useCloset();
   const [name, setName] = useState(item.name);
   const [size, setSize] = useState(item.size ?? '');
   const [isChangingPhoto, setIsChangingPhoto] = useState(false);
-  const wearCount = wearLog.filter((entry) => entry.itemIds.includes(item.id)).length;
-  const wearsSinceWash = getWearsSinceWash(item, wearLog);
-  const urgency = getWashUrgency(item, wearLog);
 
-  async function replaceImage(pickerResult: ImagePicker.ImagePickerResult) {
-    if (pickerResult.canceled) return;
+  const wearInfo = getWearInfo(wearIndex, item.id);
+  const urgency = getWashUrgencyForWears(item.category, wearInfo.wearsSinceWash);
+  const wornToday =
+    findWearEntryForDay(wearLog, toISODate(new Date()), [item.id]) !== undefined;
+
+  function commitTextFields() {
+    if (name.trim() !== item.name || size.trim() !== (item.size ?? '')) {
+      updateItem(item.id, { name, size });
+    }
+  }
+  useCommitOnUnmount(commitTextFields);
+
+  async function handleChangePhoto() {
+    const pickedUri = await promptForImage('Foto ändern');
+    if (!pickedUri) return;
     setIsChangingPhoto(true);
     try {
-      const newUri = await saveImagePermanently(pickerResult.assets[0].uri);
+      const newUri = await saveImagePermanently(pickedUri);
       const oldUri = item.imageUri;
-      await updateItem(item.id, { imageUri: newUri });
+      updateItem(item.id, { imageUri: newUri });
       deleteImage(oldUri);
     } catch {
       Alert.alert('Fehler', 'Das Foto konnte nicht gespeichert werden.');
@@ -61,56 +91,26 @@ function ItemDetailContent({ item }: { item: ClothingItem }) {
     }
   }
 
-  async function pickPhotoFromLibrary() {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Berechtigung nötig', 'Zugriff auf die Fotobibliothek wird benötigt.');
-      return;
+  function handleToggleWorn() {
+    if (toggleWornToday([item.id])) {
+      hapticSuccess();
+    } else {
+      hapticSelect();
     }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [3, 4],
-      quality: 0.8,
-    });
-    await replaceImage(result);
-  }
-
-  async function pickPhotoFromCamera() {
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Berechtigung nötig', 'Zugriff auf die Kamera wird benötigt.');
-      return;
-    }
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [3, 4],
-      quality: 0.8,
-    });
-    await replaceImage(result);
-  }
-
-  function handleChangePhoto() {
-    Alert.alert('Foto ändern', 'Woher soll das neue Foto kommen?', [
-      { text: 'Kamera', onPress: pickPhotoFromCamera },
-      { text: 'Fotobibliothek', onPress: pickPhotoFromLibrary },
-      { text: 'Abbrechen', style: 'cancel' },
-    ]);
   }
 
   function handleDelete() {
     Alert.alert(
       'Kleidungsstück löschen',
-      'Möchtest du dieses Kleidungsstück wirklich dauerhaft löschen?',
+      'Möchtest du dieses Kleidungsstück wirklich dauerhaft löschen? Es wird auch aus Outfits und der Statistik entfernt.',
       [
         { text: 'Abbrechen', style: 'cancel' },
         {
           text: 'Löschen',
           style: 'destructive',
-          onPress: async () => {
-            await deleteItem(item.id);
+          onPress: () => {
             router.back();
+            deleteItem(item.id);
           },
         },
       ]
@@ -118,281 +118,178 @@ function ItemDetailContent({ item }: { item: ClothingItem }) {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <View style={styles.imageWrap}>
-        <Image source={{ uri: item.imageUri }} style={styles.image} contentFit="cover" />
-        <Pressable
-          style={styles.changePhotoButton}
-          onPress={handleChangePhoto}
-          disabled={isChangingPhoto}
-        >
-          <Text style={styles.changePhotoButtonText}>
-            {isChangingPhoto ? 'Speichert…' : '📷 Foto ändern'}
-          </Text>
-        </Pressable>
-      </View>
+    <FormScroll>
+      <PhotoPicker imageUri={item.imageUri} onPress={handleChangePhoto} busy={isChangingPhoto} />
 
-      <Pressable
-        style={styles.wornButton}
-        onPress={() => {
-          hapticSuccess();
-          logWear([item.id]);
-        }}
-      >
-        <Text style={styles.wornButtonText}>
-          👕 Heute getragen{wearCount > 0 ? ` · ${wearCount}× getragen` : ''}
-        </Text>
-      </Pressable>
-
-      <Text style={styles.label}>Name</Text>
-      <TextInput
-        style={styles.input}
-        value={name}
-        onChangeText={setName}
-        onBlur={() => updateItem(item.id, { name: name.trim() })}
-        placeholder="Name des Kleidungsstücks"
-        placeholderTextColor={theme.colors.textMuted}
-      />
-
-      <Text style={styles.label}>Kategorie</Text>
-      <View style={styles.chipRow}>
-        {CATEGORIES.map((cat) => (
-          <CategoryChip
-            key={cat.id}
-            label={cat.label}
-            icon={cat.icon}
-            selected={item.category === cat.id}
-            onPress={() => updateItem(item.id, { category: cat.id, subcategory: undefined })}
-          />
-        ))}
-      </View>
-
-      {getSubcategories(item.category).length > 0 && (
-        <>
-          <Text style={styles.label}>Art</Text>
-          <View style={styles.chipRow}>
-            {getSubcategories(item.category).map((sub) => (
-              <CategoryChip
-                key={sub.id}
-                label={sub.label}
-                selected={item.subcategory === sub.id}
-                onPress={() =>
-                  updateItem(item.id, {
-                    subcategory: item.subcategory === sub.id ? undefined : sub.id,
-                  })
-                }
-              />
-            ))}
-          </View>
-        </>
-      )}
-
-      <Text style={styles.label}>Farbe(n)</Text>
-      <View style={styles.colorRow}>
-        {COLOR_PALETTE.map((color) => (
-          <ColorSwatch
-            key={color.id}
-            color={color}
-            selected={item.colorIds.includes(color.id)}
-            onPress={() =>
-              updateItem(item.id, {
-                colorIds: item.colorIds.includes(color.id)
-                  ? item.colorIds.filter((c) => c !== color.id)
-                  : [...item.colorIds, color.id],
-              })
-            }
-          />
-        ))}
-      </View>
-
-      <Text style={styles.label}>Stil</Text>
-      <View style={styles.chipRow}>
-        {STYLES.map((style) => (
-          <CategoryChip
-            key={style.id}
-            label={style.label}
-            icon={style.icon}
-            selected={item.styles.includes(style.id)}
-            onPress={() =>
-              updateItem(item.id, {
-                styles: item.styles.includes(style.id)
-                  ? item.styles.filter((s) => s !== style.id)
-                  : [...item.styles, style.id],
-              })
-            }
-          />
-        ))}
-      </View>
-
-      <Text style={styles.label}>Kleidergröße</Text>
-      <TextInput
-        style={styles.input}
-        value={size}
-        onChangeText={setSize}
-        onBlur={() => updateItem(item.id, { size: size.trim() || undefined })}
-        placeholder="z. B. 38, M"
-        placeholderTextColor={theme.colors.textMuted}
-      />
-
-      <View style={styles.switchRow}>
-        <Text style={styles.switchLabel}>🧺 In der Wäsche</Text>
-        <Switch
-          value={item.inLaundry}
-          onValueChange={() => toggleLaundry(item.id)}
-          trackColor={{ true: theme.colors.danger }}
-        />
+      <View style={styles.statsRow}>
+        <Stat value={`${wearInfo.count}×`} label="getragen" />
+        <Stat value={describeLastWorn(wearInfo.lastWornAt)} label="zuletzt getragen" />
+        <Stat value={`${wearInfo.wearsSinceWash}×`} label="seit der Wäsche" />
       </View>
 
       {!item.inLaundry && urgency && (
         <View style={styles.urgencyRow}>
           <View style={[styles.urgencyDot, { backgroundColor: WASH_URGENCY_COLORS[urgency] }]} />
-          <Text style={styles.urgencyText}>
-            {WASH_URGENCY_LABELS[urgency]} · {wearsSinceWash}× getragen seit letzter Wäsche
-          </Text>
+          <Text style={styles.urgencyText}>{WASH_URGENCY_LABELS[urgency]}</Text>
         </View>
       )}
 
-      <View style={styles.switchRow}>
-        <Text style={styles.switchLabel}>🧳 Im Urlaubskoffer</Text>
-        <Switch
-          value={item.packedForTrip}
-          onValueChange={() => togglePacked(item.id)}
-          trackColor={{ true: theme.colors.travel }}
-        />
+      <Button
+        label={wornToday ? 'Heute getragen' : 'Heute getragen?'}
+        icon={wornToday ? '✓' : '👕'}
+        variant={wornToday ? 'success' : 'primary'}
+        onPress={handleToggleWorn}
+        selected={wornToday}
+        accessibilityHint={wornToday ? 'Antippen, um den Eintrag zu entfernen' : undefined}
+        style={styles.wornButton}
+      />
+
+      <TextField
+        label="Name"
+        value={name}
+        onChangeText={setName}
+        onBlur={commitTextFields}
+        placeholder="Name des Kleidungsstücks"
+        maxLength={LIMITS.name}
+        returnKeyType="done"
+      />
+
+      <ItemAttributeFields
+        category={item.category}
+        subcategory={item.subcategory}
+        colorIds={item.colorIds}
+        styles={item.styles}
+        onChangeCategory={(category) => updateItem(item.id, { category, subcategory: undefined })}
+        onChangeSubcategory={(subcategory) => updateItem(item.id, { subcategory })}
+        onChangeColors={(colorIds) => updateItem(item.id, { colorIds })}
+        onChangeStyles={(nextStyles) => updateItem(item.id, { styles: nextStyles })}
+      />
+
+      <TextField
+        label="Kleidergröße"
+        value={size}
+        onChangeText={setSize}
+        onBlur={commitTextFields}
+        placeholder="z. B. 38, M"
+        maxLength={LIMITS.size}
+        autoCapitalize="characters"
+        returnKeyType="done"
+      />
+
+      <View style={[styles.switchCard, ui.spacerTop]}>
+        <View style={styles.switchRow}>
+          <Text style={styles.switchLabel}>🧺 In der Wäsche</Text>
+          <Switch
+            value={item.inLaundry}
+            onValueChange={() => toggleLaundry(item.id)}
+            trackColor={{ true: theme.colors.danger, false: theme.colors.border }}
+            accessibilityLabel="In der Wäsche"
+          />
+        </View>
+        <View style={styles.divider} />
+        <View style={styles.switchRow}>
+          <Text style={styles.switchLabel}>🧳 Im Urlaubskoffer</Text>
+          <Switch
+            value={item.packedForTrip}
+            onValueChange={() => togglePacked(item.id)}
+            trackColor={{ true: theme.colors.travel, false: theme.colors.border }}
+            accessibilityLabel="Im Urlaubskoffer"
+          />
+        </View>
       </View>
 
-      <Pressable style={styles.deleteButton} onPress={handleDelete}>
-        <Text style={styles.deleteButtonText}>Kleidungsstück löschen</Text>
-      </Pressable>
-    </ScrollView>
+      <Button
+        label="Kleidungsstück löschen"
+        variant="dangerOutline"
+        onPress={handleDelete}
+        style={styles.deleteButton}
+      />
+    </FormScroll>
+  );
+}
+
+function Stat({ value, label }: { value: string; label: string }) {
+  return (
+    <View style={styles.stat} accessible accessibilityLabel={`${label}: ${value}`}>
+      <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
+      <Text style={styles.statLabel} numberOfLines={1} adjustsFontSizeToFit>
+        {label}
+      </Text>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
+  statsRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.md,
   },
-  centered: {
+  stat: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: theme.spacing.xl,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingVertical: theme.spacing.sm + 2,
+    paddingHorizontal: theme.spacing.xs,
   },
-  mutedText: {
+  statValue: {
+    fontSize: theme.font.body,
+    fontWeight: '800',
+    color: theme.colors.primaryDark,
+  },
+  statLabel: {
+    marginTop: 2,
+    fontSize: 11,
     color: theme.colors.textMuted,
   },
-  content: {
-    padding: theme.spacing.md,
-    paddingBottom: theme.spacing.xl,
+  urgencyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.sm + 4,
   },
-  imageWrap: {
-    marginBottom: theme.spacing.md,
+  urgencyDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
   },
-  image: {
-    width: '100%',
-    aspectRatio: 3 / 4,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.colors.surface,
-  },
-  changePhotoButton: {
-    position: 'absolute',
-    right: theme.spacing.sm,
-    bottom: theme.spacing.sm,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-  },
-  changePhotoButtonText: {
-    color: '#FFFFFF',
+  urgencyText: {
+    fontSize: theme.font.small,
     fontWeight: '600',
-    fontSize: 13,
+    color: theme.colors.text,
   },
   wornButton: {
-    alignSelf: 'center',
+    marginTop: theme.spacing.md,
+  },
+  switchCard: {
     backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    marginBottom: theme.spacing.lg,
-  },
-  wornButtonText: {
-    color: theme.colors.text,
-    fontWeight: '600',
-    fontSize: 13,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.colors.text,
-    marginBottom: theme.spacing.sm,
-    marginTop: theme.spacing.sm,
-  },
-  input: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     borderWidth: 1,
     borderColor: theme.colors.border,
     paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    fontSize: 15,
-    color: theme.colors.text,
-    marginBottom: theme.spacing.sm,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
-  colorRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.sm,
-    marginBottom: theme.spacing.sm,
   },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.sm,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.md,
-    marginTop: theme.spacing.sm,
+    minHeight: 56,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: theme.colors.border,
   },
   switchLabel: {
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: theme.font.body,
+    fontWeight: '600',
     color: theme.colors.text,
-  },
-  urgencyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-    marginTop: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.xs,
-  },
-  urgencyDot: {
-    width: 12,
-    height: 12,
-    borderRadius: theme.radius.pill,
-  },
-  urgencyText: {
-    fontSize: 12,
-    color: theme.colors.textMuted,
   },
   deleteButton: {
     marginTop: theme.spacing.xl,
-    alignItems: 'center',
-    paddingVertical: theme.spacing.md,
-  },
-  deleteButtonText: {
-    color: theme.colors.danger,
-    fontWeight: '600',
-    fontSize: 15,
   },
 });

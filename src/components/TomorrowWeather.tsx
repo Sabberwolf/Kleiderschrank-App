@@ -1,68 +1,116 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useCloset } from '../context/ClosetContext';
-import { useTomorrowWeather } from '../hooks/useTomorrowWeather';
-import { theme } from '../theme';
+import type { TomorrowWeatherState } from '../hooks/useTomorrowWeather';
+import { shadows, theme } from '../theme';
+import { Button } from '../ui/Button';
+import { LIMITS } from '../utils/validation';
 
-export function TomorrowWeather() {
+/**
+ * Wetterkarte für morgen. Der Wetter-Zustand kommt vom Screen, damit Karte und
+ * Outfit-Vorschläge dieselbe Abfrage teilen.
+ */
+export function TomorrowWeather({ state }: { state: TomorrowWeatherState }) {
   const { homeCity, setHomeCity } = useCloset();
   const [editing, setEditing] = useState(false);
-  const [cityInput, setCityInput] = useState(homeCity);
-  const { weather, loading, error } = useTomorrowWeather(homeCity);
+  const [cityInput, setCityInput] = useState('');
+  const { weather, loading, error, retry } = state;
 
-  async function handleSaveCity() {
-    await setHomeCity(cityInput.trim());
+  function startEditing() {
+    setCityInput(homeCity);
+    setEditing(true);
+  }
+
+  function handleSaveCity() {
+    setHomeCity(cityInput);
     setEditing(false);
   }
 
   if (editing) {
     return (
       <View style={styles.editCard}>
+        <Text style={styles.editLabel}>Für welchen Ort möchtest du das Wetter sehen?</Text>
         <TextInput
           style={styles.input}
           value={cityInput}
           onChangeText={setCityInput}
-          placeholder="z. B. Bornheim"
+          placeholder="z. B. Köln"
           placeholderTextColor={theme.colors.textMuted}
+          accessibilityLabel="Ort"
+          maxLength={LIMITS.city}
           autoFocus
+          autoCorrect={false}
+          returnKeyType="done"
           onSubmitEditing={handleSaveCity}
         />
-        <Pressable style={styles.saveButton} onPress={handleSaveCity}>
-          <Text style={styles.saveButtonText}>Speichern</Text>
-        </Pressable>
+        <Text style={styles.privacyHint}>
+          Der Ortsname wird zur Abfrage an den Wetterdienst Open-Meteo gesendet.
+        </Text>
+        <View style={styles.editActions}>
+          <Button label="Abbrechen" variant="secondary" size="sm" onPress={() => setEditing(false)} />
+          <Button label="Speichern" size="sm" onPress={handleSaveCity} />
+        </View>
       </View>
     );
   }
 
   if (!homeCity.trim()) {
     return (
-      <Pressable style={styles.setupCard} onPress={() => setEditing(true)}>
-        <Text style={styles.setupText}>📍 Ort festlegen, um das Wetter für morgen zu sehen</Text>
+      <Pressable
+        style={({ pressed }) => [styles.setupCard, pressed && styles.pressed]}
+        onPress={startEditing}
+        accessibilityRole="button"
+      >
+        <Text style={styles.setupIcon}>📍</Text>
+        <View style={styles.cardLeft}>
+          <Text style={styles.setupTitle}>Ort festlegen</Text>
+          <Text style={styles.setupText}>
+            Dann berücksichtigen die Vorschläge das Wetter von morgen.
+          </Text>
+        </View>
       </Pressable>
     );
   }
 
+  const subtitle = loading
+    ? 'Wetter wird geladen…'
+    : error === 'notfound'
+      ? 'Ort nicht gefunden – antippen zum Ändern'
+      : error === 'error'
+        ? 'Wetter gerade nicht verfügbar'
+        : (weather?.label ?? '');
+
   return (
-    <Pressable style={styles.card} onPress={() => setEditing(true)}>
+    <Pressable
+      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+      onPress={startEditing}
+      accessibilityRole="button"
+      accessibilityLabel={`Wetter morgen in ${homeCity}: ${subtitle}${
+        weather ? `, ${weather.maxTemp} bis ${weather.minTemp} Grad` : ''
+      }`}
+      accessibilityHint="Antippen, um den Ort zu ändern"
+    >
       <View style={styles.cardLeft}>
-        <Text style={styles.title}>Morgen in {homeCity}</Text>
-        {loading && <Text style={styles.subtitle}>Lädt…</Text>}
-        {!loading && error === 'notfound' && (
-          <Text style={styles.subtitle}>Ort nicht gefunden – antippen zum Ändern</Text>
-        )}
+        <Text style={styles.title} numberOfLines={1}>
+          Morgen in {homeCity}
+        </Text>
+        <Text style={styles.subtitle}>{subtitle}</Text>
         {!loading && error === 'error' && (
-          <Text style={styles.subtitle}>Wetter nicht verfügbar</Text>
+          <Pressable onPress={retry} hitSlop={10} accessibilityRole="button">
+            <Text style={styles.retry}>Erneut versuchen</Text>
+          </Pressable>
         )}
-        {!loading && !error && weather && <Text style={styles.subtitle}>{weather.label}</Text>}
       </View>
-      {!loading && !error && weather && (
+      {loading ? (
+        <ActivityIndicator color="#FFFFFF" />
+      ) : weather ? (
         <View style={styles.cardRight}>
           <Text style={styles.icon}>{weather.icon}</Text>
           <Text style={styles.temp}>
             {weather.maxTemp}° / {weather.minTemp}°
           </Text>
         </View>
-      )}
+      ) : null}
     </Pressable>
   );
 }
@@ -72,13 +120,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: theme.spacing.md,
     backgroundColor: theme.colors.travel,
     borderRadius: theme.radius.lg,
     padding: theme.spacing.md,
-    marginBottom: theme.spacing.lg,
+    marginBottom: theme.spacing.md,
+    ...shadows.card,
+  },
+  pressed: {
+    opacity: 0.85,
   },
   cardLeft: {
-    flexShrink: 1,
+    flex: 1,
   },
   cardRight: {
     alignItems: 'flex-end',
@@ -86,60 +139,83 @@ const styles = StyleSheet.create({
   title: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: theme.font.body,
   },
   subtitle: {
-    color: 'rgba(255,255,255,0.85)',
-    fontSize: 12,
+    color: '#FFFFFF',
+    fontSize: theme.font.small,
     marginTop: 2,
   },
+  retry: {
+    color: '#FFFFFF',
+    fontSize: theme.font.small,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
+    marginTop: theme.spacing.xs,
+  },
   icon: {
-    fontSize: 26,
+    fontSize: 30,
   },
   temp: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: theme.font.body,
     marginTop: 2,
   },
   setupCard: {
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+    backgroundColor: theme.colors.travelSoft,
     borderRadius: theme.radius.lg,
     padding: theme.spacing.md,
-    marginBottom: theme.spacing.lg,
+    marginBottom: theme.spacing.md,
+  },
+  setupIcon: {
+    fontSize: 26,
+  },
+  setupTitle: {
+    color: theme.colors.text,
+    fontSize: theme.font.body,
+    fontWeight: '700',
   },
   setupText: {
     color: theme.colors.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: theme.font.small,
+    marginTop: 2,
   },
   editCard: {
-    flexDirection: 'row',
-    gap: theme.spacing.sm,
-    marginBottom: theme.spacing.lg,
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.lg,
+    padding: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+    ...shadows.card,
+  },
+  editLabel: {
+    fontSize: theme.font.small,
+    fontWeight: '700',
+    color: theme.colors.text,
+    marginBottom: theme.spacing.sm,
   },
   input: {
-    flex: 1,
-    backgroundColor: theme.colors.surface,
+    backgroundColor: theme.colors.background,
     borderRadius: theme.radius.sm,
     borderWidth: 1,
     borderColor: theme.colors.border,
     paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    fontSize: 15,
+    minHeight: 48,
+    fontSize: theme.font.body,
     color: theme.colors.text,
   },
-  saveButton: {
-    backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.sm,
-    paddingHorizontal: theme.spacing.md,
-    justifyContent: 'center',
+  privacyHint: {
+    marginTop: theme.spacing.xs + 2,
+    fontSize: theme.font.caption,
+    color: theme.colors.textMuted,
   },
-  saveButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
+  editActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.md,
   },
 });

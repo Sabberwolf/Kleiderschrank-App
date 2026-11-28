@@ -12,7 +12,15 @@ export function CategoryChip({ label, icon, selected, onPress }: Props) {
   return (
     <Pressable
       onPress={onPress}
-      style={[styles.chip, selected && styles.chipSelected]}
+      hitSlop={{ top: 4, bottom: 4 }}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+      style={({ pressed }) => [
+        styles.chip,
+        selected && styles.chipSelected,
+        pressed && styles.chipPressed,
+      ]}
     >
       {icon ? <Text style={styles.icon}>{icon} </Text> : null}
       <Text style={[styles.label, selected && styles.labelSelected]}>{label}</Text>
@@ -24,6 +32,7 @@ const styles = StyleSheet.create({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 38,
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.sm,
     borderRadius: theme.radius.pill,
@@ -37,15 +46,18 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
     borderColor: theme.colors.primary,
   },
+  chipPressed: {
+    opacity: 0.75,
+  },
   icon: {
     fontSize: 14,
   },
   label: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: theme.font.small,
+    fontWeight: '600',
     color: theme.colors.text,
   },
   labelSelected: {
-    color: '#FFFFFF',
+    color: theme.colors.onPrimary,
   },
 });

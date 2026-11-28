@@ -24,13 +24,20 @@ export function getWearsSinceWash(item: ClothingItem, wearLog: WearLogEntry[]): 
   ).length;
 }
 
-export function getWashUrgency(item: ClothingItem, wearLog: WearLogEntry[]): WashUrgency | null {
-  const threshold = THRESHOLDS[item.category];
+/** Ampelfarbe anhand der Anzahl Tragevorgänge seit der letzten Wäsche. */
+export function getWashUrgencyForWears(
+  category: ClothingCategory,
+  wearsSinceWash: number
+): WashUrgency | null {
+  const threshold = THRESHOLDS[category];
   if (!threshold) return null;
-  const wears = getWearsSinceWash(item, wearLog);
-  if (wears >= threshold.red) return 'red';
-  if (wears >= threshold.yellow) return 'yellow';
+  if (wearsSinceWash >= threshold.red) return 'red';
+  if (wearsSinceWash >= threshold.yellow) return 'yellow';
   return 'green';
+}
+
+export function getWashUrgency(item: ClothingItem, wearLog: WearLogEntry[]): WashUrgency | null {
+  return getWashUrgencyForWears(item.category, getWearsSinceWash(item, wearLog));
 }
 
 export const WASH_URGENCY_COLORS: Record<WashUrgency, string> = {

@@ -12,6 +12,9 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Wird verwendet, um Fotos von Kleidungsstücken für deinen digitalen Kleiderschrank aufzunehmen.",
         "NSPhotoLibraryUsageDescription": "Wird verwendet, um Fotos von Kleidungsstücken aus deiner Fotobibliothek auszuwählen."
+      },
+      "config": {
+        "usesNonExemptEncryption": false
       }
     },
     "android": {
@@ -27,16 +30,23 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-router",
+      [
+        "expo-router",
+        {
+          "sitemap": false
+        }
+      ],
       "expo-image",
       [
         "expo-image-picker",
         {
           "photosPermission": "Wird verwendet, um Fotos von Kleidungsstücken aus deiner Fotobibliothek auszuwählen.",
-          "cameraPermission": "Wird verwendet, um Fotos von Kleidungsstücken für deinen digitalen Kleiderschrank aufzunehmen."
+          "cameraPermission": "Wird verwendet, um Fotos von Kleidungsstücken für deinen digitalen Kleiderschrank aufzunehmen.",
+          "microphonePermission": false
         }
       ],
-      "expo-notifications"
+      "expo-notifications",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true

@@ -1,77 +1,120 @@
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback } from 'react';
+import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useCloset } from '../../src/context/ClosetContext';
-import { ClothingCard } from '../../src/components/ClothingCard';
+import { ClothingCard, getItemDisplayName } from '../../src/components/ClothingCard';
 import { SwipeableRow } from '../../src/components/SwipeableRow';
+import { hapticSuccess } from '../../src/utils/haptics';
 import { theme } from '../../src/theme';
+import { Button } from '../../src/ui/Button';
+import { EmptyState } from '../../src/ui/EmptyState';
+import { LoadingView } from '../../src/ui/LoadingView';
+import { ui } from '../../src/ui/styles';
+import { useToast } from '../../src/ui/Toast';
+import type { ClothingItem } from '../../src/types';
+
+function openPicker() {
+  router.push({ pathname: '/pick-items', params: { target: 'laundry' } });
+}
 
 export default function LaundryScreen() {
-  const { laundryItems, toggleLaundry, isLoading } = useCloset();
+  const { laundryItems, markItemsWashed, isLoading } = useCloset();
+  const showToast = useToast();
 
-  if (isLoading) {
-    return (
-      <View style={styles.centered}>
-        <Text style={styles.mutedText}>Lade…</Text>
-      </View>
+  const handleWashed = useCallback(
+    (item: ClothingItem) => {
+      markItemsWashed([item.id]);
+      showToast(`„${getItemDisplayName(item)}“ ist wieder sauber im Schrank`);
+    },
+    [markItemsWashed, showToast]
+  );
+
+  function handleAllWashed() {
+    const count = laundryItems.length;
+    Alert.alert(
+      'Alles gewaschen?',
+      `${count} Kleidungsstück${count === 1 ? '' : 'e'} werden als sauber zurück in den Schrank gelegt.`,
+      [
+        { text: 'Abbrechen', style: 'cancel' },
+        {
+          text: 'Alles gewaschen',
+          onPress: () => {
+            hapticSuccess();
+            markItemsWashed(laundryItems.map((it) => it.id));
+            showToast('Wäschekorb geleert ✨');
+          },
+        },
+      ]
     );
   }
 
+  const renderItem = useCallback(
+    ({ item }: { item: ClothingItem }) => (
+      <View style={ui.gridCell}>
+        <SwipeableRow
+          actions={[
+            {
+              key: 'clean',
+              label: 'Sauber',
+              icon: '✅',
+              color: theme.colors.success,
+              onPress: () => handleWashed(item),
+            },
+          ]}
+        >
+          <ClothingCard
+            item={item}
+            showStatusBadges={false}
+            onPress={() => router.push({ pathname: '/item/[id]', params: { id: item.id } })}
+          />
+        </SwipeableRow>
+      </View>
+    ),
+    [handleWashed]
+  );
+
+  if (isLoading) {
+    return <LoadingView />;
+  }
+
   return (
-    <View style={styles.container}>
+    <View style={ui.screen}>
       <View style={styles.topBar}>
-        <Text style={styles.hint}>Nach links wischen: Sauber</Text>
-        <View style={styles.topBarActions}>
-          <Pressable
-            style={styles.helpButton}
-            onPress={() => router.push('/laundry-symbols')}
-          >
-            <Text style={styles.helpButtonText}>❓</Text>
-          </Pressable>
-          <Pressable
-            style={styles.addButton}
-            onPress={() =>
-              router.push({ pathname: '/pick-items', params: { target: 'laundry' } })
-            }
-          >
-            <Text style={styles.addButtonText}>+ Kleidung hinzufügen</Text>
-          </Pressable>
-        </View>
+        <Button label="Kleidung hinzufügen" icon="+" size="sm" onPress={openPicker} />
+        <Button
+          label="Pflegesymbole"
+          icon="❓"
+          variant="secondary"
+          size="sm"
+          onPress={() => router.push('/laundry-symbols')}
+        />
       </View>
 
       {laundryItems.length === 0 ? (
-        <View style={styles.centered}>
-          <Text style={styles.emptyText}>Nichts in der Wäsche 🎉</Text>
-        </View>
+        <EmptyState
+          icon="🎉"
+          title="Nichts in der Wäsche"
+          description="Lege getragene Teile hier ab – per Linkswisch im Kleiderschrank oder über „Kleidung hinzufügen“."
+        />
       ) : (
         <FlatList
           data={laundryItems}
           keyExtractor={(item) => item.id}
           numColumns={2}
-          columnWrapperStyle={styles.row}
-          contentContainerStyle={styles.list}
-          renderItem={({ item }) => (
-            <View style={styles.cardWrap}>
-              <SwipeableRow
-                actions={[
-                  {
-                    key: 'clean',
-                    label: 'Sauber',
-                    icon: '✅',
-                    color: theme.colors.success,
-                    onPress: () => toggleLaundry(item.id),
-                  },
-                ]}
-              >
-                <ClothingCard
-                  item={item}
-                  showStatusBadges={false}
-                  onPress={() =>
-                    router.push({ pathname: '/item/[id]', params: { id: item.id } })
-                  }
-                />
-              </SwipeableRow>
+          columnWrapperStyle={ui.gridRow}
+          contentContainerStyle={ui.gridList}
+          renderItem={renderItem}
+          ListHeaderComponent={
+            <View style={styles.summary}>
+              <View style={styles.summaryText}>
+                <Text style={styles.summaryTitle}>
+                  {laundryItems.length} Teil{laundryItems.length === 1 ? '' : 'e'} im Wäschekorb
+                </Text>
+                <Text style={ui.hint}>Nach links wischen, wenn ein Teil sauber ist.</Text>
+              </View>
+              <Button label="Alles gewaschen" variant="success" size="sm" onPress={handleAllWashed} />
             </View>
-          )}
+          }
         />
       )}
     </View>
@@ -79,76 +122,29 @@ export default function LaundryScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  centered: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: theme.spacing.xl,
-  },
-  mutedText: {
-    color: theme.colors.textMuted,
-  },
-  emptyText: {
-    color: theme.colors.textMuted,
-    textAlign: 'center',
-    fontSize: 15,
-    lineHeight: 22,
-  },
   topBar: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
-    paddingTop: theme.spacing.md,
-    paddingBottom: theme.spacing.sm,
+    paddingTop: theme.spacing.sm,
   },
-  hint: {
-    fontSize: 11,
-    color: theme.colors.textMuted,
-    flexShrink: 1,
-    marginRight: theme.spacing.sm,
-  },
-  topBarActions: {
+  summary: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
-  },
-  helpButton: {
-    width: 32,
-    height: 32,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  helpButtonText: {
-    fontSize: 14,
-  },
-  addButton: {
-    backgroundColor: theme.colors.danger,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.pill,
-  },
-  addButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '600',
-    fontSize: 13,
-  },
-  list: {
+    backgroundColor: theme.colors.successSoft,
+    borderRadius: theme.radius.md,
     padding: theme.spacing.md,
-  },
-  row: {
-    justifyContent: 'space-between',
-  },
-  cardWrap: {
-    width: '47%',
     marginBottom: theme.spacing.md,
+  },
+  summaryText: {
+    flex: 1,
+  },
+  summaryTitle: {
+    fontSize: theme.font.body,
+    fontWeight: '700',
+    color: theme.colors.text,
+    marginBottom: 2,
   },
 });

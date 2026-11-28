@@ -1,6 +1,12 @@
+import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { theme } from '../theme';
-import { formatDateRangeShort } from '../utils/tripUtils';
+import {
+  describeTripTiming,
+  formatDateRangeShort,
+  getTripDayCount,
+  getTripStatus,
+} from '../utils/tripUtils';
 import { useManualTap } from '../hooks/useManualTap';
 import type { Trip } from '../types';
 
@@ -10,31 +16,54 @@ interface Props {
   onPress: () => void;
 }
 
-export function TripCard({ trip, overlappingTrips, onPress }: Props) {
-  const { pressed, touchHandlers } = useManualTap(onPress);
+function TripCardBase({ trip, overlappingTrips, onPress }: Props) {
+  const { pressed, touchHandlers, accessibilityProps } = useManualTap(onPress);
+  const status = getTripStatus(trip);
+  const timing = describeTripTiming(trip);
+  const dayCount = getTripDayCount(trip);
+  const dateRange = formatDateRangeShort(trip.startDate, trip.endDate);
 
   return (
-    <View {...touchHandlers} style={[styles.card, pressed && styles.cardPressed]}>
+    <View
+      {...touchHandlers}
+      {...accessibilityProps}
+      accessibilityLabel={`Reise ${trip.name}, ${dateRange}, ${timing}`}
+      style={[styles.card, status === 'past' && styles.cardPast, pressed && styles.cardPressed]}
+    >
       <View style={styles.headerRow}>
         <Text style={styles.name} numberOfLines={1}>
           {trip.name}
         </Text>
-        <View style={styles.dateBadge}>
-          <Text style={styles.dateBadgeText} numberOfLines={1}>
-            {formatDateRangeShort(trip.startDate, trip.endDate)}
+        <View
+          style={[
+            styles.timingBadge,
+            status === 'active' && styles.timingBadgeActive,
+            status === 'past' && styles.timingBadgePast,
+          ]}
+        >
+          <Text
+            style={[styles.timingBadgeText, status === 'past' && styles.timingBadgeTextPast]}
+            numberOfLines={1}
+          >
+            {timing}
           </Text>
         </View>
       </View>
+      <Text style={styles.meta}>
+        📅 {dateRange} · {dayCount} Tag{dayCount === 1 ? '' : 'e'}
+      </Text>
       {trip.destination ? (
-        <Text style={styles.destination}>📍 {trip.destination}</Text>
+        <Text style={styles.meta} numberOfLines={1}>
+          📍 {trip.destination}
+        </Text>
       ) : null}
-      <Text style={styles.outfitCount}>
-        👗 {trip.outfitIds.length} Outfit{trip.outfitIds.length === 1 ? '' : 's'} ausgewählt
+      <Text style={styles.meta}>
+        👗 {trip.outfitIds.length} Outfit{trip.outfitIds.length === 1 ? '' : 's'} geplant
       </Text>
       {overlappingTrips.length > 0 && (
         <View style={styles.warning}>
           <Text style={styles.warningText}>
-            ⚠️ Überschneidet sich mit „{overlappingTrips.map((t) => t.name).join(', ')}"
+            ⚠️ Überschneidet sich mit „{overlappingTrips.map((t) => t.name).join('“, „')}“
           </Text>
         </View>
       )}
@@ -42,62 +71,68 @@ export function TripCard({ trip, overlappingTrips, onPress }: Props) {
   );
 }
 
+export const TripCard = memo(TripCardBase);
+
 const styles = StyleSheet.create({
   card: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.md,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: theme.colors.border,
     padding: theme.spacing.md,
+    gap: 3,
+  },
+  cardPast: {
+    backgroundColor: theme.colors.surfaceMuted,
   },
   cardPressed: {
-    opacity: 0.7,
+    opacity: 0.75,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    gap: theme.spacing.sm,
     marginBottom: theme.spacing.xs,
-    gap: theme.spacing.xs,
   },
   name: {
-    fontSize: 15,
+    flex: 1,
+    fontSize: 16,
     fontWeight: '700',
     color: theme.colors.text,
-    flexShrink: 1,
-    flexGrow: 1,
-    marginRight: theme.spacing.sm,
   },
-  dateBadge: {
+  timingBadge: {
     flexShrink: 0,
     backgroundColor: theme.colors.travel,
     borderRadius: theme.radius.pill,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: 5,
+    paddingHorizontal: theme.spacing.sm + 2,
+    paddingVertical: 4,
   },
-  dateBadgeText: {
+  timingBadgeActive: {
+    backgroundColor: theme.colors.success,
+  },
+  timingBadgePast: {
+    backgroundColor: theme.colors.border,
+  },
+  timingBadgeText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: theme.font.caption,
     fontWeight: '700',
-    lineHeight: 14,
   },
-  destination: {
-    fontSize: 13,
+  timingBadgeTextPast: {
     color: theme.colors.textMuted,
-    marginBottom: theme.spacing.xs,
   },
-  outfitCount: {
-    fontSize: 13,
-    color: theme.colors.text,
+  meta: {
+    fontSize: theme.font.small,
+    color: theme.colors.textMuted,
   },
   warning: {
     marginTop: theme.spacing.sm,
-    backgroundColor: '#FCE9E7',
+    backgroundColor: theme.colors.dangerSoft,
     borderRadius: theme.radius.sm,
     padding: theme.spacing.sm,
   },
   warningText: {
-    fontSize: 12,
+    fontSize: theme.font.caption,
     fontWeight: '600',
     color: theme.colors.danger,
   },

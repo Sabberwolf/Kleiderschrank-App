@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ColorDef } from '../data/colors';
 import { theme } from '../theme';
 
@@ -9,16 +9,25 @@ interface Props {
   size?: number;
 }
 
-export function ColorSwatch({ color, selected, onPress, size = 32 }: Props) {
+const LIGHT_COLOR_IDS = new Set(['white', 'beige', 'yellow']);
+
+export function ColorSwatch({ color, selected, onPress, size = 34 }: Props) {
+  const isLight = LIGHT_COLOR_IDS.has(color.id);
   return (
-    <Pressable onPress={onPress} hitSlop={6}>
+    <Pressable
+      onPress={onPress}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={color.label}
+      accessibilityState={{ selected }}
+    >
       <View
         style={[
           styles.outer,
           {
-            width: size + 6,
-            height: size + 6,
-            borderRadius: (size + 6) / 2,
+            width: size + 8,
+            height: size + 8,
+            borderRadius: (size + 8) / 2,
             borderColor: selected ? theme.colors.primary : 'transparent',
           },
         ]}
@@ -31,11 +40,14 @@ export function ColorSwatch({ color, selected, onPress, size = 32 }: Props) {
               height: size,
               borderRadius: size / 2,
               backgroundColor: color.hex,
-              borderColor:
-                color.id === 'white' ? theme.colors.border : 'transparent',
+              borderColor: isLight ? theme.colors.border : 'transparent',
             },
           ]}
-        />
+        >
+          {selected && (
+            <Text style={[styles.check, isLight && styles.checkOnLight]}>✓</Text>
+          )}
+        </View>
       </View>
     </Pressable>
   );
@@ -49,5 +61,15 @@ const styles = StyleSheet.create({
   },
   inner: {
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  check: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  checkOnLight: {
+    color: theme.colors.text,
   },
 });
