@@ -73,9 +73,11 @@ auslesen. Ohne Key funktioniert die App normal weiter und speichert das Original
 - Für die Fotoauswahl wird die System-Auswahl genutzt — die App erhält keinen Zugriff auf die
   gesamte Mediathek. Die Mikrofon-Berechtigung ist deaktiviert.
 
-`npm audit` meldet derzeit noch Hinweise mittlerer Stufe zu `glob`/`minimatch` in den
-Build-Werkzeugen von Expo. Sie stecken nicht in der ausgelieferten App und lassen sich erst mit
-einem Update der Expo-Werkzeuge selbst beheben.
+`npm audit` meldet keine Funde. Dafür erzwingt der Block `overrides` in der `package.json` für
+einige Test- und Build-Werkzeuge (Jest, `@expo/fingerprint`) bereits korrigierte Versionen von
+`glob` und `minimatch`. Die betroffenen Pakete stecken nicht in der ausgelieferten App. Sobald
+Jest und Expo die korrigierten Versionen selbst verlangen, kann der Block wieder entfernt werden
+(`overrides` löschen, `npm install`, `npm audit` prüfen).
 
 ## Entwicklung
 
