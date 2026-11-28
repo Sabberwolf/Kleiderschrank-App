@@ -69,7 +69,7 @@ function TripCardBase({ trip, overlappingTrips, progress, onPress }: Props) {
         <View style={styles.packing}>
           <View style={styles.packingLine}>
             <Icon
-              name={allPacked ? 'checkCircle' : 'suitcase'}
+              name={allPacked ? 'checkCircle' : 'airplane'}
               size={15}
               color={allPacked ? theme.colors.successText : theme.colors.travelText}
             />

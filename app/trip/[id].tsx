@@ -467,7 +467,7 @@ function TripDetailContent({ trip }: { trip: Trip }) {
         <View style={styles.packCard}>
           <View style={styles.progressHeader}>
             <Icon
-              name={allPacked ? 'checkCircle' : 'suitcase'}
+              name={allPacked ? 'checkCircle' : 'airplane'}
               size={18}
               color={allPacked ? theme.colors.successText : theme.colors.travelText}
             />

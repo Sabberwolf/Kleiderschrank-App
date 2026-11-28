@@ -48,7 +48,7 @@ export function useAddToTrip(): (itemIds: string[]) => void {
           options: candidates.map((trip) => ({
             label: trip.name,
             detail: formatDateRange(trip.startDate, trip.endDate),
-            icon: 'suitcase',
+            icon: 'airplane',
             onPress: () => addTo(trip),
           })),
         });

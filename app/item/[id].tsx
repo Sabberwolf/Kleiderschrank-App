@@ -248,7 +248,7 @@ function ItemDetailContent({ item }: { item: ClothingItem }) {
           packingLists.map(({ trip, entry }, index) => (
             <View key={trip.id} style={[styles.tripRow, index > 0 && styles.divider]}>
               <Icon
-                name={entry?.packed ? 'checkCircle' : 'suitcase'}
+                name={entry?.packed ? 'checkCircle' : 'airplane'}
                 size={20}
                 color={entry?.packed ? theme.colors.successText : theme.colors.travelText}
               />
@@ -273,7 +273,7 @@ function ItemDetailContent({ item }: { item: ClothingItem }) {
       </View>
       <Button
         label="Auf eine Packliste setzen"
-        icon="suitcase"
+        icon="airplane"
         variant="secondary"
         size="sm"
         onPress={() => addToTrip([item.id])}

@@ -56,6 +56,7 @@ interface GridItemProps {
   onToggleSelect: (id: string) => void;
   onStartSelect: (id: string) => void;
   onLaundry: (item: ClothingItem) => void;
+  onWashed: (item: ClothingItem) => void;
   onPack: (item: ClothingItem) => void;
   onMore: (item: ClothingItem) => void;
 }
@@ -71,6 +72,7 @@ const ClosetGridItem = memo(function ClosetGridItem({
   onToggleSelect,
   onStartSelect,
   onLaundry,
+  onWashed,
   onPack,
   onMore,
 }: GridItemProps) {
@@ -94,17 +96,28 @@ const ClosetGridItem = memo(function ClosetGridItem({
     <View style={ui.gridCell}>
       <SwipeableRow
         actions={[
-          {
-            key: 'laundry',
-            label: 'Wäsche',
-            icon: 'basket',
-            color: theme.colors.danger,
-            onPress: () => onLaundry(item),
-          },
+          // Sichtbare Wäsche-Teile (Filter "Wäsche mit anzeigen") liegen schon im Korb –
+          // "Wäsche" wäre dort ein Klick ins Leere. Derselbe Wisch bietet dann den
+          // Rückweg an, mit Beschriftung und Farbe wie im Wäsche-Tab.
+          item.inLaundry
+            ? {
+                key: 'clean',
+                label: 'Sauber',
+                icon: 'checkCircle',
+                color: theme.colors.success,
+                onPress: () => onWashed(item),
+              }
+            : {
+                key: 'laundry',
+                label: 'Wäsche',
+                icon: 'basket',
+                color: theme.colors.danger,
+                onPress: () => onLaundry(item),
+              },
           {
             key: 'pack',
             label: 'Packliste',
-            icon: 'suitcase',
+            icon: 'airplane',
             color: theme.colors.travel,
             onPress: () => onPack(item),
           },
@@ -127,9 +140,11 @@ export default function ClosetScreen() {
   const {
     items,
     visibleItems,
+    laundryItems,
     wearIndex,
     packedItemIds,
     addItemsToLaundry,
+    markItemsWashed,
     updateItem,
     deleteItems,
     toggleWornToday,
@@ -146,6 +161,8 @@ export default function ClosetScreen() {
   const [activeColorId, setActiveColorId] = useState<string | null>(null);
   const [activeStyle, setActiveStyle] = useState<ClothingStyle | null>(null);
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
+  // Standardmäßig bleibt der Korb ausgeblendet: Der Kleiderschrank zeigt, was anziehbar ist.
+  const [showLaundryItems, setShowLaundryItems] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOption, setSortOption] = useState<SortOption>('newest');
   const [selectMode, setSelectMode] = useState(false);
@@ -157,12 +174,16 @@ export default function ClosetScreen() {
     (activeSubcategory ? 1 : 0) +
     (activeColorId ? 1 : 0) +
     (activeStyle ? 1 : 0) +
-    (onlyIncomplete ? 1 : 0);
+    (onlyIncomplete ? 1 : 0) +
+    (showLaundryItems ? 1 : 0);
+
+  /** Grundmenge des Grids: ohne den Schalter bleiben Teile aus dem Wäschekorb außen vor. */
+  const baseItems = showLaundryItems ? items : visibleItems;
 
   // Teile ohne Farbe stammen meist aus der Schnell-Erfassung und warten noch auf Details.
   const incompleteCount = useMemo(
-    () => visibleItems.filter((item) => item.colorIds.length === 0).length,
-    [visibleItems]
+    () => baseItems.filter((item) => item.colorIds.length === 0).length,
+    [baseItems]
   );
 
   function chooseHowToAdd() {
@@ -212,6 +233,7 @@ export default function ClosetScreen() {
     setActiveColorId(null);
     setActiveStyle(null);
     setOnlyIncomplete(false);
+    setShowLaundryItems(false);
   }
 
   const exitSelectMode = useCallback(() => {
@@ -248,6 +270,15 @@ export default function ClosetScreen() {
       });
     },
     [addItemsToLaundry, updateItem, showToast]
+  );
+
+  // Gleiche Wirkung und Wortwahl wie im Wäsche-Tab: Das Teil gilt damit als gewaschen.
+  const handleWashed = useCallback(
+    (item: ClothingItem) => {
+      markItemsWashed([item.id]);
+      showToast(`„${getItemDisplayName(item)}“ ist wieder sauber im Schrank`);
+    },
+    [markItemsWashed, showToast]
   );
 
   const handlePack = useCallback((item: ClothingItem) => addToTrip([item.id]), [addToTrip]);
@@ -292,8 +323,10 @@ export default function ClosetScreen() {
               showToast(nowWorn ? 'Als heute getragen eingetragen' : 'Eintrag für heute entfernt');
             },
           },
-          { label: 'In die Wäsche', icon: 'basketOutline', onPress: () => handleLaundry(item) },
-          { label: 'Auf eine Packliste', icon: 'suitcase', onPress: () => handlePack(item) },
+          item.inLaundry
+            ? { label: 'Ist gewaschen', icon: 'checkCircle', onPress: () => handleWashed(item) }
+            : { label: 'In die Wäsche', icon: 'basketOutline', onPress: () => handleLaundry(item) },
+          { label: 'Auf eine Packliste', icon: 'airplane', onPress: () => handlePack(item) },
           { label: 'Mehrere auswählen', icon: 'checkCircle', onPress: () => startSelectMode(item.id) },
           {
             label: 'Löschen',
@@ -304,12 +337,20 @@ export default function ClosetScreen() {
         ],
       });
     },
-    [toggleWornToday, showToast, handleLaundry, handlePack, startSelectMode, confirmDelete]
+    [
+      toggleWornToday,
+      showToast,
+      handleLaundry,
+      handleWashed,
+      handlePack,
+      startSelectMode,
+      confirmDelete,
+    ]
   );
 
   const filtered = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return visibleItems.filter((item) => {
+    return baseItems.filter((item) => {
       if (activeCategory !== 'alle' && item.category !== activeCategory) return false;
       if (activeSubcategory && item.subcategory !== activeSubcategory) return false;
       if (activeColorId && !item.colorIds.includes(activeColorId)) return false;
@@ -332,7 +373,7 @@ export default function ClosetScreen() {
       return true;
     });
   }, [
-    visibleItems,
+    baseItems,
     activeCategory,
     activeSubcategory,
     activeColorId,
@@ -403,6 +444,7 @@ export default function ClosetScreen() {
         onToggleSelect={toggleSelected}
         onStartSelect={startSelectMode}
         onLaundry={handleLaundry}
+        onWashed={handleWashed}
         onPack={handlePack}
         onMore={handleMore}
       />
@@ -416,6 +458,7 @@ export default function ClosetScreen() {
       toggleSelected,
       startSelectMode,
       handleLaundry,
+      handleWashed,
       handlePack,
       handleMore,
     ]
@@ -554,6 +597,12 @@ export default function ClosetScreen() {
               {onlyIncomplete && (
                 <ActiveFilterChip label="Details fehlen" onRemove={() => setOnlyIncomplete(false)} />
               )}
+              {showLaundryItems && (
+                <ActiveFilterChip
+                  label="Wäsche mit anzeigen"
+                  onRemove={() => setShowLaundryItems(false)}
+                />
+              )}
               {activeFilterCount > 1 && (
                 <Pressable
                   style={styles.resetFilterChip}
@@ -624,7 +673,7 @@ export default function ClosetScreen() {
       {selectMode && selectedCount > 0 && (
         <View style={styles.actionBar}>
           <BulkAction icon="basketOutline" label="Wäsche" onPress={handleBulkLaundry} />
-          <BulkAction icon="suitcase" label="Packliste" onPress={handleBulkPack} />
+          <BulkAction icon="airplane" label="Packliste" onPress={handleBulkPack} />
           <BulkAction
             icon="trash"
             label="Löschen"
@@ -724,6 +773,20 @@ export default function ClosetScreen() {
                     icon="pencil"
                     selected={onlyIncomplete}
                     onPress={() => setOnlyIncomplete((value) => !value)}
+                  />
+                </View>
+              </>
+            )}
+
+            {(laundryItems.length > 0 || showLaundryItems) && (
+              <>
+                <Text style={ui.label}>Wäschekorb</Text>
+                <View style={ui.chipRow}>
+                  <CategoryChip
+                    label={`Wäsche mit anzeigen (${laundryItems.length})`}
+                    icon="basketOutline"
+                    selected={showLaundryItems}
+                    onPress={() => setShowLaundryItems((value) => !value)}
                   />
                 </View>
               </>

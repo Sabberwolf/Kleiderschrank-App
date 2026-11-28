@@ -118,7 +118,7 @@ function ClothingCardBase({
               ]}
             >
               <Icon
-                name={showLaundry ? 'basket' : 'suitcase'}
+                name={showLaundry ? 'basket' : 'airplane'}
                 size={15}
                 color={theme.colors.onPrimary}
               />
