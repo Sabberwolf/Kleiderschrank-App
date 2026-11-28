@@ -74,7 +74,6 @@ const ICONS = {
   star: 'star',
   starOutline: 'star-outline',
   stats: 'stats-chart',
-  suitcase: 'briefcase-outline',
   sunny: 'sunny',
   sunnyOutline: 'sunny-outline',
   thunderstorm: 'thunderstorm',

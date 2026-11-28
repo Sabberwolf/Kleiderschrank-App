@@ -53,9 +53,15 @@ export type NewTrip = Pick<Trip, 'name' | 'destination' | 'startDate' | 'endDate
 
 export interface WearLogEntry {
   id: string;
+  /** Tragetag als JJJJ-MM-TT. */
   date: string;
   itemIds: string[];
   outfitId?: string;
+  /**
+   * Zeitpunkt des Tragens, nicht des Eintragens (siehe `getWearTimestamp`): heute = jetzt,
+   * nachgetragene Tage = 12 Uhr des Tragetags. Daran hängen "zuletzt getragen" und
+   * "seit der Wäsche getragen".
+   */
   createdAt: number;
 }
 

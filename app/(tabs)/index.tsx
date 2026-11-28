@@ -23,7 +23,8 @@ import { ColorSwatch } from '../../src/components/ColorSwatch';
 import { SwipeableRow } from '../../src/components/SwipeableRow';
 import { useAddToTrip } from '../../src/hooks/useAddToTrip';
 import { getWashUrgencyForWears, type WashUrgency } from '../../src/utils/washUrgency';
-import { getWearInfo } from '../../src/utils/wearStats';
+import { findWearEntryForDay, getWearInfo } from '../../src/utils/wearStats';
+import { toISODate } from '../../src/utils/tripUtils';
 import { hapticAction, hapticSelect, hapticSuccess } from '../../src/utils/haptics';
 import { pickMultipleFromLibrary } from '../../src/utils/imagePicker';
 import { setPendingPhotos } from '../../src/utils/pendingPhotos';
@@ -141,6 +142,7 @@ export default function ClosetScreen() {
     items,
     visibleItems,
     laundryItems,
+    wearLog,
     wearIndex,
     packedItemIds,
     addItemsToLaundry,
@@ -312,12 +314,19 @@ export default function ClosetScreen() {
   const handleMore = useCallback(
     (item: ClothingItem) => {
       hapticSelect();
+      // Der Eintrag ist ein Schalter für den heutigen Tag. Das Menü zeigt deshalb – wie der
+      // Button in der Detailansicht – ob heute schon eingetragen ist, statt bei jedem Antippen
+      // kommentarlos zwischen "eingetragen" und "entfernt" zu wechseln.
+      const wornToday =
+        findWearEntryForDay(wearLog, toISODate(new Date()), [item.id]) !== undefined;
       showActionSheet({
         title: getItemDisplayName(item),
         options: [
           {
-            label: 'Heute getragen',
-            icon: 'checkDone',
+            label: wornToday ? 'Heute getragen' : 'Heute getragen?',
+            detail: wornToday ? 'Antippen, um den Eintrag zu entfernen' : undefined,
+            icon: wornToday ? 'checkDone' : 'shirtOutline',
+            selected: wornToday,
             onPress: () => {
               const nowWorn = toggleWornToday([item.id]);
               showToast(nowWorn ? 'Als heute getragen eingetragen' : 'Eintrag für heute entfernt');
@@ -326,7 +335,7 @@ export default function ClosetScreen() {
           item.inLaundry
             ? { label: 'Ist gewaschen', icon: 'checkCircle', onPress: () => handleWashed(item) }
             : { label: 'In die Wäsche', icon: 'basketOutline', onPress: () => handleLaundry(item) },
-          { label: 'Auf eine Packliste', icon: 'airplane', onPress: () => handlePack(item) },
+          { label: 'Auf eine Packliste', icon: 'airplaneOutline', onPress: () => handlePack(item) },
           { label: 'Mehrere auswählen', icon: 'checkCircle', onPress: () => startSelectMode(item.id) },
           {
             label: 'Löschen',
@@ -338,6 +347,7 @@ export default function ClosetScreen() {
       });
     },
     [
+      wearLog,
       toggleWornToday,
       showToast,
       handleLaundry,
@@ -417,9 +427,18 @@ export default function ClosetScreen() {
   }
 
   function handleBulkLaundry() {
-    hapticSuccess();
-    addItemsToLaundry(selectedVisibleIds);
-    showToast(`${selectedCount} Teil${selectedCount === 1 ? '' : 'e'} in die Wäsche gelegt`);
+    // Mit "Wäsche mit anzeigen" können Teile ausgewählt sein, die schon im Korb liegen.
+    // Gemeldet wird nur, was wirklich neu hineinkommt.
+    const ids = sorted
+      .filter((item) => selectedIds.has(item.id) && !item.inLaundry)
+      .map((item) => item.id);
+    if (ids.length === 0) {
+      showToast('Die ausgewählten Teile liegen schon in der Wäsche');
+    } else {
+      hapticSuccess();
+      addItemsToLaundry(ids);
+      showToast(`${ids.length} Teil${ids.length === 1 ? '' : 'e'} in die Wäsche gelegt`);
+    }
     exitSelectMode();
   }
 
@@ -673,7 +692,7 @@ export default function ClosetScreen() {
       {selectMode && selectedCount > 0 && (
         <View style={styles.actionBar}>
           <BulkAction icon="basketOutline" label="Wäsche" onPress={handleBulkLaundry} />
-          <BulkAction icon="airplane" label="Packliste" onPress={handleBulkPack} />
+          <BulkAction icon="airplaneOutline" label="Packliste" onPress={handleBulkPack} />
           <BulkAction
             icon="trash"
             label="Löschen"
@@ -929,6 +948,9 @@ const useStyles = makeStyles((theme) => ({
   },
   activeFilterScroll: {
     flexGrow: 0,
+    // Eine ScrollView darf von Haus aus schrumpfen. Neben der langen Liste darunter wurde
+    // die Chip-Zeile sonst auf wenige Pixel zusammengedrückt und war kaum noch lesbar.
+    flexShrink: 0,
     marginTop: theme.spacing.sm + 2,
   },
   activeFilterContent: {

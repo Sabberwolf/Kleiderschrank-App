@@ -20,3 +20,13 @@ export function formatDayLabel(dateISO: string, now: Date = new Date()): string 
 export function recentPastDays(count = 7, now: Date = new Date()): string[] {
   return Array.from({ length: count }, (_, index) => toISODate(addDays(now, -(index + 1))));
 }
+
+/**
+ * Zeitstempel eines Tragevorgangs. Heute zählt der Moment des Eintragens, nachgetragene Tage
+ * bekommen die Tagesmitte – so landen sie für "zuletzt getragen" und "seit der Wäsche
+ * getragen" am richtigen Tag statt am Tag des Nachtragens.
+ */
+export function getWearTimestamp(dateISO: string, now: Date = new Date()): number {
+  if (dateISO === toISODate(now)) return now.getTime();
+  return parseISODate(dateISO).setHours(12, 0, 0, 0);
+}

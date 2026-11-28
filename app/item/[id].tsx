@@ -273,7 +273,7 @@ function ItemDetailContent({ item }: { item: ClothingItem }) {
       </View>
       <Button
         label="Auf eine Packliste setzen"
-        icon="airplane"
+        icon="airplaneOutline"
         variant="secondary"
         size="sm"
         onPress={() => addToTrip([item.id])}

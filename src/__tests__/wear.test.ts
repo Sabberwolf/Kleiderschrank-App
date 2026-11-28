@@ -1,5 +1,6 @@
 import { generateOutfitSuggestions, outfitSignature } from '../utils/outfitGenerator';
 import { getWashUrgencyForWears } from '../utils/washUrgency';
+import { getWearTimestamp } from '../utils/wearDates';
 import { buildWearIndex, findWearEntryForDay, getWearInfo } from '../utils/wearStats';
 import type { ClothingCategory, ClothingItem, WearLogEntry } from '../types';
 
@@ -49,6 +50,38 @@ describe('buildWearIndex', () => {
     expect(getWashUrgencyForWears('hose', 4, 'jeans')).toBe('green');
     expect(getWashUrgencyForWears('hose', 4, 'stoffhose')).toBe('yellow');
     expect(getWashUrgencyForWears('hose', 8, 'jeans')).toBe('red');
+  });
+});
+
+describe('getWearTimestamp', () => {
+  const now = new Date(2026, 10, 28, 9, 30);
+
+  it('nimmt für heute den Moment des Eintragens', () => {
+    expect(getWearTimestamp('2026-11-28', now)).toBe(now.getTime());
+  });
+
+  it('legt nachgetragene Tage auf die Tagesmitte des Tragetags', () => {
+    expect(getWearTimestamp('2026-11-20', now)).toBe(new Date(2026, 10, 20, 12, 0).getTime());
+  });
+
+  it('zählt Nachgetragenes nur dann als "seit der Wäsche", wenn es danach lag', () => {
+    const washedAt = new Date(2026, 10, 25, 18, 0).getTime();
+    const items = [item('a', 'oberteil', { lastWashedAt: washedAt })];
+    const worn = (id: string, date: string): WearLogEntry => ({
+      id,
+      date,
+      itemIds: ['a'],
+      createdAt: getWearTimestamp(date, now),
+    });
+
+    // Beide Einträge entstehen erst am 28.11. - entscheidend ist der Tragetag.
+    const index = buildWearIndex(items, [worn('vorher', '2026-11-20'), worn('nachher', '2026-11-27')]);
+
+    expect(getWearInfo(index, 'a')).toEqual({
+      count: 2,
+      lastWornAt: new Date(2026, 10, 27, 12, 0).getTime(),
+      wearsSinceWash: 1,
+    });
   });
 });
 

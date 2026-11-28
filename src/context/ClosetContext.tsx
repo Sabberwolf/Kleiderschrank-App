@@ -33,7 +33,8 @@ import { deleteAllImages, deleteImage, deleteOrphanedImages } from '../storage/i
 import { repairReferences, type ClosetData } from '../storage/sanitize';
 import { createId } from '../utils/id';
 import { getPackedItemIds } from '../utils/packing';
-import { getPackReminderDate, parseISODate, toISODate } from '../utils/tripUtils';
+import { getPackReminderDate, toISODate } from '../utils/tripUtils';
+import { getWearTimestamp } from '../utils/wearDates';
 import { cleanText, isISODate, LIMITS } from '../utils/validation';
 import { buildWearIndex, findWearEntryForDay, type ItemWearInfo } from '../utils/wearStats';
 import {
@@ -602,18 +603,16 @@ export function ClosetProvider({ children }: { children: React.ReactNode }) {
   const logWear = useCallback(
     (itemIds: string[], outfitId?: string, dateISO?: string) => {
       if (itemIds.length === 0) return;
-      const today = toISODate(new Date());
+      const now = new Date();
+      const today = toISODate(now);
       const date = dateISO ?? today;
       if (!isISODate(date) || date > today) return;
-      // Nachgetragene Tage bekommen die Tagesmitte als Zeitpunkt. So zählen sie für
-      // "zuletzt getragen" und "seit der Wäsche" am richtigen Tag.
-      const wornAt = date === today ? Date.now() : parseISODate(date).setHours(12, 0, 0, 0);
       const newEntry: WearLogEntry = {
         id: createId(),
         date,
         itemIds: [...new Set(itemIds)],
         outfitId,
-        createdAt: wornAt,
+        createdAt: getWearTimestamp(date, now),
       };
       commitWearLog([newEntry, ...wearLogRef.current]);
     },
