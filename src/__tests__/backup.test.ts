@@ -52,13 +52,13 @@ jest.mock('expo-file-system', () => {
         get size() {
           return (mockDisk.get(uri) as Uint8Array).length;
         },
-        readBytes(length: number) {
+        readBytesSync(length: number) {
           const data = mockDisk.get(uri) as Uint8Array;
           const chunk = data.slice(offset, offset + length);
           offset += chunk.length;
           return chunk;
         },
-        writeBytes(bytes: Uint8Array) {
+        writeBytesSync(bytes: Uint8Array) {
           const current = mockDisk.get(uri) as Uint8Array;
           const next = new Uint8Array(current.length + bytes.length);
           next.set(current);
@@ -206,7 +206,7 @@ describe('Backup erstellen und wiederherstellen', () => {
       open: () => {
         const handle = openWithSize();
         return {
-          readBytes: (length: number) => handle.readBytes(length),
+          readBytesSync: (length: number) => handle.readBytesSync(length),
           close: () => handle.close(),
           size: null,
         };

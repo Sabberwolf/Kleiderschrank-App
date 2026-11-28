@@ -82,7 +82,7 @@ export async function createBackupFile(
       zipError = error;
       return;
     }
-    if (chunk.length > 0) handle.writeBytes(chunk);
+    if (chunk.length > 0) handle.writeBytesSync(chunk);
   });
 
   try {
@@ -201,7 +201,7 @@ export async function prepareRestore(file: File): Promise<PreparedRestore> {
           if (written > MAX_IMAGE_BYTES) {
             fail('Die Backup-Datei enthält ein zu großes Foto.');
           } else if (chunk.length > 0) {
-            handle.writeBytes(chunk);
+            handle.writeBytesSync(chunk);
           }
         }
       } finally {
@@ -228,7 +228,9 @@ export async function prepareRestore(file: File): Promise<PreparedRestore> {
       while (!failure && (size === null || read < size)) {
         let chunk: Uint8Array;
         try {
-          chunk = input.readBytes(size === null ? READ_CHUNK_BYTES : Math.min(READ_CHUNK_BYTES, size - read));
+          chunk = input.readBytesSync(
+            size === null ? READ_CHUNK_BYTES : Math.min(READ_CHUNK_BYTES, size - read)
+          );
         } catch (error) {
           // Ohne bekannte Größe ist ein Lesefehler nach dem ersten Block das Dateiende.
           if (size === null && read > 0) break;

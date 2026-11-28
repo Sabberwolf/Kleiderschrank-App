@@ -19,7 +19,7 @@ ohne Account und ohne Cloud-Backend.
 
 ## Tech-Stack
 
-- [Expo](https://expo.dev) SDK 57 · React Native 0.86 · TypeScript
+- [Expo](https://expo.dev) SDK 58 · React Native 0.88 · TypeScript
 - `expo-router` für die Navigation (Tabs + Modals)
 - `AsyncStorage` für Daten, `expo-file-system` für Fotos — bewusst rein lokal
 - `expo-secure-store` für den optionalen API-Key (Schlüsselbund / Keystore)
@@ -37,8 +37,9 @@ npm install
 npx expo start
 ```
 
-Dann den QR-Code mit der [Expo Go](https://expo.dev/go)-App scannen. Expo Go muss SDK 57
-unterstützen — bei einer Fehlermeldung zur SDK-Version die App im App Store aktualisieren.
+Dann den QR-Code mit der [Expo Go](https://expo.dev/go)-App scannen. Expo Go unterstützt immer
+nur die neueste SDK-Version (derzeit SDK 58) — bei einer Fehlermeldung zur SDK-Version Expo Go im
+App Store bzw. bei Google Play aktualisieren.
 
 Die App ist für iOS und Android gebaut. `react-dom`/`react-native-web` sind nur installiert,
 damit die Abhängigkeiten sauber auflösen und sich die Oberfläche im Browser prüfen lässt —
@@ -72,9 +73,9 @@ auslesen. Ohne Key funktioniert die App normal weiter und speichert das Original
 - Für die Fotoauswahl wird die System-Auswahl genutzt — die App erhält keinen Zugriff auf die
   gesamte Mediathek. Die Mikrofon-Berechtigung ist deaktiviert.
 
-`npm audit` meldet derzeit noch Hinweise in Unterabhängigkeiten von `expo-router` und
-`@expo/fingerprint` (`decode-uri-component`, `minimatch`). Sie lassen sich ohne Wechsel auf
-SDK 58 nicht beheben und betreffen im Wesentlichen die Build-Werkzeuge.
+`npm audit` meldet derzeit noch Hinweise mittlerer Stufe zu `glob`/`minimatch` in den
+Build-Werkzeugen von Expo. Sie stecken nicht in der ausgelieferten App und lassen sich erst mit
+einem Update der Expo-Werkzeuge selbst beheben.
 
 ## Entwicklung
 

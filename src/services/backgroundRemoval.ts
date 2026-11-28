@@ -49,5 +49,5 @@ export async function removeBackgroundToFile(
   }
 
   destination.create({ overwrite: true });
-  destination.write(bytes);
+  destination.writeSync(bytes);
 }
