@@ -6,12 +6,15 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Wird verwendet, um Fotos von Kleidungsstücken für deinen digitalen Kleiderschrank aufzunehmen.",
         "NSPhotoLibraryUsageDescription": "Wird verwendet, um Fotos von Kleidungsstücken aus deiner Fotobibliothek auszuwählen."
+      },
+      "config": {
+        "usesNonExemptEncryption": false
       }
     },
     "android": {
@@ -24,19 +27,29 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "output": "single"
     },
     "plugins": [
-      "expo-router",
+      [
+        "expo-router",
+        {
+          "sitemap": false
+        }
+      ],
       "expo-image",
       [
         "expo-image-picker",
         {
           "photosPermission": "Wird verwendet, um Fotos von Kleidungsstücken aus deiner Fotobibliothek auszuwählen.",
-          "cameraPermission": "Wird verwendet, um Fotos von Kleidungsstücken für deinen digitalen Kleiderschrank aufzunehmen."
+          "cameraPermission": "Wird verwendet, um Fotos von Kleidungsstücken für deinen digitalen Kleiderschrank aufzunehmen.",
+          "microphonePermission": false
         }
       ],
-      "expo-notifications"
+      "expo-notifications",
+      "expo-secure-store",
+      "expo-system-ui",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true

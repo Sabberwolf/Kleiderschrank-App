@@ -1,29 +1,48 @@
-import { Pressable, StyleSheet, Text } from 'react-native';
-import { theme } from '../theme';
+import { Pressable, Text } from 'react-native';
+import { makeStyles, useTheme } from '../theme';
+import { Icon, type IconName } from '../ui/Icon';
 
 interface Props {
   label: string;
-  icon?: string;
+  icon?: IconName;
   selected: boolean;
   onPress: () => void;
 }
 
 export function CategoryChip({ label, icon, selected, onPress }: Props) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       onPress={onPress}
-      style={[styles.chip, selected && styles.chipSelected]}
+      hitSlop={{ top: 4, bottom: 4 }}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+      style={({ pressed }) => [
+        styles.chip,
+        selected && styles.chipSelected,
+        pressed && styles.chipPressed,
+      ]}
     >
-      {icon ? <Text style={styles.icon}>{icon} </Text> : null}
+      {icon ? (
+        <Icon
+          name={icon}
+          size={16}
+          color={selected ? theme.colors.onPrimary : theme.colors.textMuted}
+        />
+      ) : null}
       <Text style={[styles.label, selected && styles.labelSelected]}>{label}</Text>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
+    minHeight: 38,
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.sm,
     borderRadius: theme.radius.pill,
@@ -37,15 +56,15 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
     borderColor: theme.colors.primary,
   },
-  icon: {
-    fontSize: 14,
+  chipPressed: {
+    opacity: 0.75,
   },
   label: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: theme.font.small,
+    fontWeight: '600',
     color: theme.colors.text,
   },
   labelSelected: {
-    color: '#FFFFFF',
+    color: theme.colors.onPrimary,
   },
-});
+}));

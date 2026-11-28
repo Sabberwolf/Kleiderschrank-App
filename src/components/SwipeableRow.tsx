@@ -1,13 +1,15 @@
 import { useRef, type ComponentRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import { theme } from '../theme';
+import { makeStyles } from '../theme';
+import { Icon, type IconName } from '../ui/Icon';
 import { hapticAction, hapticSelect } from '../utils/haptics';
 
 export interface SwipeAction {
   key: string;
   label: string;
-  icon: string;
+  icon: IconName;
+  /** Füllfarbe der Aktion; die Beschriftung ist immer weiß. */
   color: string;
   onPress: () => void;
 }
@@ -17,9 +19,11 @@ interface Props {
   children: React.ReactNode;
 }
 
-const ACTION_WIDTH = 56;
+const ACTION_WIDTH = 64;
 
+/** Zeile mit Schnellaktionen per Linkswisch – als Abkürzung zum Menü der Karte. */
 export function SwipeableRow({ actions, children }: Props) {
+  const styles = useStyles();
   const swipeableRef = useRef<ComponentRef<typeof Swipeable>>(null);
 
   return (
@@ -35,15 +39,21 @@ export function SwipeableRow({ actions, children }: Props) {
           {actions.map((action) => (
             <Pressable
               key={action.key}
+              accessibilityRole="button"
+              accessibilityLabel={action.label}
               onPress={() => {
                 hapticAction();
-                action.onPress();
                 swipeableRef.current?.close();
+                action.onPress();
               }}
-              style={[styles.actionButton, { backgroundColor: action.color }]}
+              style={({ pressed }) => [
+                styles.actionButton,
+                { backgroundColor: action.color },
+                pressed && styles.actionPressed,
+              ]}
             >
-              <Text style={styles.actionIcon}>{action.icon}</Text>
-              <Text style={styles.actionLabel} numberOfLines={1}>
+              <Icon name={action.icon} size={22} color="#FFFFFF" />
+              <Text style={styles.actionLabel} numberOfLines={1} adjustsFontSizeToFit>
                 {action.label}
               </Text>
             </Pressable>
@@ -56,7 +66,7 @@ export function SwipeableRow({ actions, children }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   container: {
     width: '100%',
   },
@@ -64,21 +74,22 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
     borderRadius: theme.radius.md,
     overflow: 'hidden',
+    marginLeft: 6,
   },
   actionButton: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
+    gap: 3,
     paddingHorizontal: 4,
   },
-  actionIcon: {
-    fontSize: 18,
+  actionPressed: {
+    opacity: 0.8,
   },
   actionLabel: {
     color: '#FFFFFF',
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '700',
     textAlign: 'center',
   },
-});
+}));

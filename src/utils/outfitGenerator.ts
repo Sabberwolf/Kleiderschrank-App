@@ -1,8 +1,16 @@
 import type { ClothingItem, ClothingStyle } from '../types';
 
 const NEUTRAL_COLOR_IDS = new Set(['black', 'white', 'gray', 'beige', 'navy', 'brown']);
-const RAIN_OR_SNOW_CODES = new Set([51, 53, 55, 61, 63, 65, 71, 73, 75, 80, 81, 82, 95, 96, 99]);
+const RAIN_OR_SNOW_CODES = new Set([
+  51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99,
+]);
 const CLASHING_STYLE_PAIRS: [ClothingStyle, ClothingStyle][] = [['sportlich', 'elegant']];
+
+/** Teile, die bei Kälte bzw. Hitze nicht vorgeschlagen werden. */
+const WARM_WEATHER_ONLY = new Set(['shorts', 'sandalen', 'sommerkleid', 'top', 'minirock']);
+const COLD_WEATHER_ONLY = new Set(['daunenjacke', 'mantel', 'pullover', 'hoodie', 'stiefel', 'schal', 'muetze']);
+const COLD_BELOW = 12;
+const HOT_FROM = 24;
 
 export interface WeatherContext {
   maxTemp: number;
@@ -11,6 +19,14 @@ export interface WeatherContext {
 
 export function isRainyOrSnowyWeatherCode(code: number): boolean {
   return RAIN_OR_SNOW_CODES.has(code);
+}
+
+function suitsWeather(item: ClothingItem, weather?: WeatherContext): boolean {
+  if (!weather || !item.subcategory) return true;
+  if (weather.maxTemp < COLD_BELOW && WARM_WEATHER_ONLY.has(item.subcategory)) return false;
+  if (weather.maxTemp >= HOT_FROM && COLD_WEATHER_ONLY.has(item.subcategory)) return false;
+  if (RAIN_OR_SNOW_CODES.has(weather.weatherCode) && item.subcategory === 'sandalen') return false;
+  return true;
 }
 
 function harmonize(colorSets: string[][]): boolean {
@@ -64,21 +80,24 @@ export interface OutfitSuggestion {
   key: string;
 }
 
+/** Reihenfolge-unabhängiger Schlüssel für eine Kombination von Kleidungsstücken. */
+export function outfitSignature(itemIds: string[]): string {
+  return [...itemIds].sort().join('|');
+}
+
 export function generateOutfitSuggestions(
   items: ClothingItem[],
   maxSuggestions = 8,
   weather?: WeatherContext
 ): OutfitSuggestion[] {
-  const byCategory = (cat: string) => items.filter((i) => i.category === cat);
-  const isWetWeather = weather ? RAIN_OR_SNOW_CODES.has(weather.weatherCode) : false;
+  const suitable = items.filter((item) => suitsWeather(item, weather));
+  const byCategory = (cat: string) => suitable.filter((i) => i.category === cat);
 
   const tops = byCategory('oberteil');
   const bottoms = [...byCategory('hose'), ...byCategory('rock')];
   const dresses = byCategory('kleid');
   const jackets = byCategory('jacke');
-  const shoes = byCategory('schuhe').filter(
-    (s) => !isWetWeather || s.subcategory !== 'sandalen'
-  );
+  const shoes = byCategory('schuhe');
   const accessories = byCategory('accessoire');
 
   const bases: ClothingItem[][] = [];
@@ -94,38 +113,36 @@ export function generateOutfitSuggestions(
     bases.push([dress]);
   }
 
-  const suggestions: OutfitSuggestion[] = [];
   const jacketProbability = getJacketProbability(weather);
 
-  for (const base of bases) {
-    const shoeOptions = shoes.filter((s) => fits(base, s));
-    const chosenShoes = shoeOptions.length > 0 ? [pickRandom(shoeOptions)] : [];
-    const withShoes = [...base, ...chosenShoes];
+  // Erst mischen und kürzen, dann ausstatten: So wird nur für die tatsächlich gezeigten
+  // Vorschläge gerechnet – auch bei sehr großen Kleiderschränken.
+  return shuffle(bases)
+    .slice(0, maxSuggestions)
+    .map((base) => {
+      const shoeOptions = shoes.filter((s) => fits(base, s));
+      const chosenShoes = shoeOptions.length > 0 ? [pickRandom(shoeOptions)] : [];
+      const withShoes = [...base, ...chosenShoes];
 
-    const jacketOptions = jackets.filter((j) => fits(withShoes, j));
-    const includeJacket = jacketOptions.length > 0 && Math.random() < jacketProbability;
-    const chosenJacket = includeJacket ? [pickRandom(jacketOptions)] : [];
-    const withJacket = [...withShoes, ...chosenJacket];
+      const jacketOptions = jackets.filter((j) => fits(withShoes, j));
+      const includeJacket = jacketOptions.length > 0 && Math.random() < jacketProbability;
+      let currentItems = includeJacket ? [...withShoes, pickRandom(jacketOptions)] : withShoes;
 
-    let currentItems = withJacket;
-    const usedAccessoryTypes = new Set<string>();
-    const accessoryCount = Math.random() > 0.5 ? 2 : Math.random() > 0.25 ? 1 : 0;
-    for (let i = 0; i < accessoryCount; i++) {
-      const options = accessories.filter(
-        (a) => !usedAccessoryTypes.has(a.subcategory ?? a.category) && fits(currentItems, a)
-      );
-      if (options.length === 0) break;
-      const chosen = pickRandom(options);
-      currentItems = [...currentItems, chosen];
-      usedAccessoryTypes.add(chosen.subcategory ?? chosen.category);
-    }
+      const usedAccessoryTypes = new Set<string>();
+      const accessoryCount = Math.random() > 0.5 ? 2 : Math.random() > 0.25 ? 1 : 0;
+      for (let i = 0; i < accessoryCount; i++) {
+        const options = accessories.filter(
+          (a) => !usedAccessoryTypes.has(a.subcategory ?? a.category) && fits(currentItems, a)
+        );
+        if (options.length === 0) break;
+        const chosen = pickRandom(options);
+        currentItems = [...currentItems, chosen];
+        usedAccessoryTypes.add(chosen.subcategory ?? chosen.category);
+      }
 
-    const finalItems = currentItems;
-    suggestions.push({
-      items: finalItems,
-      key: finalItems.map((i) => i.id).join('-'),
+      return {
+        items: currentItems,
+        key: outfitSignature(currentItems.map((i) => i.id)),
+      };
     });
-  }
-
-  return shuffle(suggestions).slice(0, maxSuggestions);
 }

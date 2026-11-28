@@ -1,106 +1,145 @@
-import { useMemo, useState } from 'react';
-import {
-  FlatList,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { router } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { FlatList, ScrollView, Text, View } from 'react-native';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useCloset } from '../src/context/ClosetContext';
 import { CATEGORIES } from '../src/data/categories';
 import { COLOR_PALETTE } from '../src/data/colors';
-import { getSubcategories } from '../src/data/subcategories';
+import { getSubcategoriesInUse } from '../src/data/subcategories';
 import { ClothingCard } from '../src/components/ClothingCard';
 import { CategoryChip } from '../src/components/CategoryChip';
 import { ColorSwatch } from '../src/components/ColorSwatch';
 import { OutfitItemsRow } from '../src/components/OutfitItemsRow';
-import { theme } from '../src/theme';
+import { makeStyles } from '../src/theme';
+import { BottomBar } from '../src/ui/BottomBar';
+import { Button } from '../src/ui/Button';
+import { EmptyState } from '../src/ui/EmptyState';
+import { useUi } from '../src/ui/styles';
+import { TextField } from '../src/ui/TextField';
+import { hapticSelect, hapticSuccess } from '../src/utils/haptics';
+import { LIMITS } from '../src/utils/validation';
 import type { ClothingCategory, ClothingItem } from '../src/types';
 
 export default function CreateOutfitScreen() {
-  const { visibleItems, addOutfit } = useCloset();
-  const [name, setName] = useState('');
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { items, itemsById, outfitsById, addOutfit, updateOutfit } = useCloset();
+  const styles = useStyles();
+  const ui = useUi();
+  // Mit `id` wird ein bestehendes Outfit bearbeitet, sonst ein neues angelegt.
+  const editing = typeof id === 'string' ? outfitsById.get(id) : undefined;
+  const [name, setName] = useState(editing?.name ?? '');
+  const [selectedIds, setSelectedIds] = useState<string[]>(editing?.itemIds ?? []);
   const [activeCategory, setActiveCategory] = useState<ClothingCategory | 'alle'>('alle');
   const [activeSubcategory, setActiveSubcategory] = useState<string | null>(null);
   const [activeColorId, setActiveColorId] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
 
   function selectCategory(cat: ClothingCategory | 'alle') {
     setActiveCategory(cat);
     setActiveSubcategory(null);
   }
 
-  function toggleSelected(id: string) {
+  const toggleSelected = useCallback((id: string) => {
+    hapticSelect();
     setSelectedIds((current) =>
       current.includes(id) ? current.filter((i) => i !== id) : [...current, id]
     );
-  }
+  }, []);
 
   const filtered = useMemo(() => {
-    return visibleItems.filter((item) => {
+    return items.filter((item) => {
       if (activeCategory !== 'alle' && item.category !== activeCategory) return false;
       if (activeSubcategory && item.subcategory !== activeSubcategory) return false;
       if (activeColorId && !item.colorIds.includes(activeColorId)) return false;
       return true;
     });
-  }, [visibleItems, activeCategory, activeSubcategory, activeColorId]);
+  }, [items, activeCategory, activeSubcategory, activeColorId]);
 
+  // Über alle Teile auflösen, damit die Vorschau stabil bleibt, auch wenn ein gewähltes
+  // Teil zwischenzeitlich in die Wäsche wandert oder gelöscht wird.
   const selectedItems = useMemo<ClothingItem[]>(
     () =>
       selectedIds
-        .map((id) => visibleItems.find((it) => it.id === id))
-        .filter((it): it is ClothingItem => Boolean(it)),
-    [selectedIds, visibleItems]
+        .map((id) => itemsById.get(id))
+        .filter((it): it is ClothingItem => it !== undefined),
+    [selectedIds, itemsById]
+  );
+  const selectedCount = selectedItems.length;
+
+  function handleSave() {
+    if (selectedCount === 0) return;
+    const itemIds = selectedItems.map((it) => it.id);
+    if (editing) {
+      updateOutfit(editing.id, { name, itemIds });
+    } else {
+      addOutfit(itemIds, name);
+    }
+    hapticSuccess();
+    router.back();
+  }
+
+  const renderItem = useCallback(
+    ({ item }: { item: ClothingItem }) => (
+      <View style={ui.gridCell}>
+        <ClothingCard
+          item={item}
+          selectable
+          selected={selectedIds.includes(item.id)}
+          onPress={() => toggleSelected(item.id)}
+        />
+      </View>
+    ),
+    [ui, selectedIds, toggleSelected]
   );
 
-  async function handleSave() {
-    if (selectedIds.length === 0) return;
-    setIsSaving(true);
-    try {
-      await addOutfit(selectedIds, name.trim() || undefined);
-      router.back();
-    } finally {
-      setIsSaving(false);
-    }
+  if (items.length === 0) {
+    return (
+      <View style={ui.screen}>
+        <EmptyState
+          icon="shirtOutline"
+          title="Keine Kleidung verfügbar"
+          description="Für ein Outfit brauchst du zuerst ein paar Kleidungsstücke im Schrank."
+          actionLabel="Kleidungsstück hinzufügen"
+          onAction={() => router.replace('/add-item')}
+        />
+      </View>
+    );
   }
 
   return (
-    <View style={styles.container}>
+    <View style={ui.screen}>
+      <Stack.Screen options={{ title: editing ? 'Outfit bearbeiten' : 'Outfit erstellen' }} />
       <FlatList
         data={filtered}
         keyExtractor={(item) => item.id}
         numColumns={2}
-        columnWrapperStyle={styles.row}
+        columnWrapperStyle={ui.gridRow}
         contentContainerStyle={styles.list}
+        keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View>
-            <Text style={styles.label}>Name (optional)</Text>
-            <TextInput
-              style={styles.input}
+            <TextField
+              label="Name (optional)"
               value={name}
               onChangeText={setName}
               placeholder="z. B. Business-Look"
-              placeholderTextColor={theme.colors.textMuted}
+              maxLength={LIMITS.name}
+              returnKeyType="done"
+              style={styles.nameInput}
             />
 
-            {selectedItems.length > 0 && (
+            {selectedCount > 0 && (
               <>
-                <Text style={styles.label}>Vorschau ({selectedItems.length})</Text>
-                <View style={styles.previewCard}>
+                <Text style={ui.label}>Dein Outfit ({selectedCount})</Text>
+                <View style={ui.card}>
                   <OutfitItemsRow items={selectedItems} />
                 </View>
               </>
             )}
 
-            <Text style={styles.label}>Kategorie</Text>
+            <Text style={ui.label}>Kleidungsstücke auswählen</Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipContent}
+              keyboardShouldPersistTaps="handled"
             >
               <CategoryChip
                 label="Alle"
@@ -118,13 +157,13 @@ export default function CreateOutfitScreen() {
               ))}
             </ScrollView>
 
-            {activeCategory !== 'alle' && getSubcategories(activeCategory).length > 0 && (
+            {activeCategory !== 'alle' && (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.chipContent}
+                keyboardShouldPersistTaps="handled"
               >
-                {getSubcategories(activeCategory).map((sub) => (
+                {getSubcategoriesInUse(activeCategory, items).map((sub) => (
                   <CategoryChip
                     key={sub.id}
                     label={sub.label}
@@ -140,6 +179,7 @@ export default function CreateOutfitScreen() {
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.colorContent}
             >
               {COLOR_PALETTE.map((color) => (
@@ -153,113 +193,49 @@ export default function CreateOutfitScreen() {
                 />
               ))}
             </ScrollView>
-
-            <Text style={styles.label}>Kleidungsstücke auswählen</Text>
           </View>
         }
         ListEmptyComponent={
-          <Text style={styles.emptyText}>Keine Kleidungsstücke für diese Filter gefunden.</Text>
+          <Text style={[ui.muted, styles.emptyText]}>
+            Keine Kleidungsstücke für diese Filter gefunden.
+          </Text>
         }
-        renderItem={({ item }) => (
-          <View style={styles.cardWrap}>
-            <ClothingCard
-              item={item}
-              selected={selectedIds.includes(item.id)}
-              onPress={() => toggleSelected(item.id)}
-            />
-          </View>
-        )}
+        renderItem={renderItem}
       />
 
-      <Pressable
-        style={[
-          styles.saveButton,
-          (selectedIds.length === 0 || isSaving) && styles.saveButtonDisabled,
-        ]}
-        onPress={handleSave}
-        disabled={selectedIds.length === 0 || isSaving}
-      >
-        <Text style={styles.saveButtonText}>
-          {isSaving
-            ? 'Speichert…'
-            : `Outfit speichern${selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}`}
-        </Text>
-      </Pressable>
+      <BottomBar>
+        <Button
+          label={
+            selectedCount > 0
+              ? `${editing ? 'Änderungen' : 'Outfit'} speichern (${selectedCount} Teil${
+                  selectedCount === 1 ? '' : 'e'
+                })`
+              : 'Wähle mindestens ein Teil aus'
+          }
+          onPress={handleSave}
+          disabled={selectedCount === 0}
+        />
+      </BottomBar>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
+const useStyles = makeStyles((theme) => ({
   list: {
     padding: theme.spacing.md,
-    paddingBottom: 100,
+    paddingTop: 0,
+    paddingBottom: theme.spacing.lg,
   },
-  row: {
-    justifyContent: 'space-between',
-  },
-  cardWrap: {
-    width: '47%',
-    marginBottom: theme.spacing.md,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.colors.text,
-    marginBottom: theme.spacing.sm,
-    marginTop: theme.spacing.sm,
-  },
-  input: {
+  nameInput: {
     backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.sm,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    fontSize: 15,
-    color: theme.colors.text,
-  },
-  previewCard: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    padding: theme.spacing.md,
-  },
-  chipContent: {
-    paddingBottom: theme.spacing.xs,
   },
   colorContent: {
     gap: theme.spacing.sm,
-    alignItems: 'center',
-    paddingBottom: theme.spacing.sm,
+    paddingTop: theme.spacing.xs,
+    paddingBottom: theme.spacing.md,
   },
   emptyText: {
-    color: theme.colors.textMuted,
     textAlign: 'center',
-    fontSize: 15,
-    lineHeight: 22,
     marginTop: theme.spacing.lg,
   },
-  saveButton: {
-    position: 'absolute',
-    left: theme.spacing.md,
-    right: theme.spacing.md,
-    bottom: theme.spacing.lg,
-    backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.pill,
-    paddingVertical: theme.spacing.md,
-    alignItems: 'center',
-  },
-  saveButtonDisabled: {
-    opacity: 0.5,
-  },
-  saveButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 15,
-  },
-});
+}));

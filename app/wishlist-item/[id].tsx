@@ -1,55 +1,86 @@
 import { useState } from 'react';
-import {
-  Alert,
-  Linking,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { Image } from 'expo-image';
-import * as ImagePicker from 'expo-image-picker';
+import { Alert, Linking, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCloset } from '../../src/context/ClosetContext';
 import { CATEGORIES } from '../../src/data/categories';
 import { CategoryChip } from '../../src/components/CategoryChip';
+import { useCommitOnUnmount } from '../../src/hooks/useCommitOnUnmount';
 import { copyImagePermanently, deleteImage } from '../../src/storage/imageStorage';
+import { makeStyles } from '../../src/theme';
+import { Button } from '../../src/ui/Button';
+import { EmptyState } from '../../src/ui/EmptyState';
+import { FormScroll } from '../../src/ui/FormScroll';
+import { PhotoPicker } from '../../src/ui/PhotoPicker';
+import { useUi } from '../../src/ui/styles';
+import { TextField } from '../../src/ui/TextField';
 import { hapticSuccess } from '../../src/utils/haptics';
-import { theme } from '../../src/theme';
-import type { ClothingCategory, WishlistItem } from '../../src/types';
+import { promptForImage } from '../../src/utils/imagePicker';
+import {
+  formatPriceInput,
+  getUrlHost,
+  LIMITS,
+  LINK_ERROR,
+  normalizeShopUrl,
+  parsePrice,
+  PRICE_ERROR,
+} from '../../src/utils/validation';
+import type { WishlistItem } from '../../src/types';
 
 export default function WishlistItemDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { wishlist } = useCloset();
+  const { wishlist, isLoading } = useCloset();
+  const ui = useUi();
   const item = wishlist.find((it) => it.id === id);
+
+  if (isLoading) return null;
 
   if (!item) {
     return (
-      <View style={styles.centered}>
-        <Text style={styles.mutedText}>Dieser Wunsch existiert nicht mehr.</Text>
+      <View style={ui.screen}>
+        <EmptyState
+          icon="help"
+          title="Nicht mehr vorhanden"
+          description="Dieser Wunsch existiert nicht mehr."
+          actionLabel="Zurück"
+          onAction={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+        />
       </View>
     );
   }
 
-  return <WishlistItemDetailContent item={item} />;
+  return <WishlistItemDetailContent key={item.id} item={item} />;
 }
 
 function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
   const { updateWishlistItem, deleteWishlistItem, buyWishlistItem } = useCloset();
+  const styles = useStyles();
+  const ui = useUi();
   const [name, setName] = useState(item.name);
-  const [price, setPrice] = useState(item.price !== undefined ? String(item.price) : '');
+  const [price, setPrice] = useState(formatPriceInput(item.price));
   const [link, setLink] = useState(item.link ?? '');
   const [isChangingPhoto, setIsChangingPhoto] = useState(false);
 
-  async function replaceImage(pickerResult: ImagePicker.ImagePickerResult) {
-    if (pickerResult.canceled) return;
+  const parsedPrice = parsePrice(price);
+  const normalizedLink = normalizeShopUrl(link);
+
+  /** Speichert alle gültigen Eingaben; ungültige bleiben mit Fehlermeldung im Feld stehen. */
+  function commitFields() {
+    const changes: Partial<WishlistItem> = {};
+    if (name.trim() && name.trim() !== item.name) changes.name = name;
+    if (parsedPrice !== null && parsedPrice !== item.price) changes.price = parsedPrice;
+    if (normalizedLink !== null && normalizedLink !== item.link) changes.link = normalizedLink;
+    if (Object.keys(changes).length > 0) updateWishlistItem(item.id, changes);
+  }
+  useCommitOnUnmount(commitFields);
+
+  async function handleChangePhoto() {
+    const picked = await promptForImage('Foto ändern');
+    if (!picked) return;
     setIsChangingPhoto(true);
     try {
-      const newUri = await copyImagePermanently(pickerResult.assets[0].uri);
+      const newUri = await copyImagePermanently(picked);
       const oldUri = item.imageUri;
-      await updateWishlistItem(item.id, { imageUri: newUri });
+      updateWishlistItem(item.id, { imageUri: newUri });
       deleteImage(oldUri);
     } catch {
       Alert.alert('Fehler', 'Das Foto konnte nicht gespeichert werden.');
@@ -58,47 +89,13 @@ function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
     }
   }
 
-  async function pickPhotoFromLibrary() {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Berechtigung nötig', 'Zugriff auf die Fotobibliothek wird benötigt.');
-      return;
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [3, 4],
-      quality: 0.8,
-    });
-    await replaceImage(result);
-  }
-
-  async function pickPhotoFromCamera() {
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Berechtigung nötig', 'Zugriff auf die Kamera wird benötigt.');
-      return;
-    }
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [3, 4],
-      quality: 0.8,
-    });
-    await replaceImage(result);
-  }
-
-  function handleChangePhoto() {
-    Alert.alert('Foto ändern', 'Woher soll das neue Foto kommen?', [
-      { text: 'Kamera', onPress: pickPhotoFromCamera },
-      { text: 'Fotobibliothek', onPress: pickPhotoFromLibrary },
-      { text: 'Abbrechen', style: 'cancel' },
-    ]);
-  }
-
   function handleOpenLink() {
-    if (!item.link) return;
-    const url = /^https?:\/\//i.test(item.link) ? item.link : `https://${item.link}`;
+    // Nur geprüfte http(s)-Adressen öffnen - niemals ungeprüfte Zeichenketten aus dem Speicher.
+    const url = item.link ? normalizeShopUrl(item.link) : null;
+    if (!url) {
+      Alert.alert('Ungültiger Link', 'Dieser Link kann nicht geöffnet werden.');
+      return;
+    }
     Linking.openURL(url).catch(() =>
       Alert.alert('Fehler', 'Der Link konnte nicht geöffnet werden.')
     );
@@ -107,15 +104,17 @@ function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
   function handleBuy() {
     Alert.alert(
       'Als gekauft markieren',
-      `"${item.name}" wird von der Wunschliste in deinen Kleiderschrank verschoben.`,
+      `„${item.name}“ wird von der Wunschliste in deinen Kleiderschrank verschoben.`,
       [
         { text: 'Abbrechen', style: 'cancel' },
         {
           text: 'Gekauft',
-          onPress: async () => {
+          onPress: () => {
+            const newItemId = buyWishlistItem(item.id);
+            if (!newItemId) return;
             hapticSuccess();
-            await buyWishlistItem(item.id);
-            router.back();
+            // Direkt zum neuen Kleidungsstück, damit Farbe, Art und Größe ergänzt werden können.
+            router.replace({ pathname: '/item/[id]', params: { id: newItemId } });
           },
         },
       ]
@@ -123,87 +122,80 @@ function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
   }
 
   function handleDelete() {
-    Alert.alert('Von Wunschliste entfernen', `"${item.name}" wirklich entfernen?`, [
+    Alert.alert('Von Wunschliste entfernen', `„${item.name}“ wirklich entfernen?`, [
       { text: 'Abbrechen', style: 'cancel' },
       {
         text: 'Entfernen',
         style: 'destructive',
-        onPress: async () => {
-          await deleteWishlistItem(item.id);
+        onPress: () => {
           router.back();
+          deleteWishlistItem(item.id);
         },
       },
     ]);
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <View style={styles.imageWrap}>
-        <Image source={{ uri: item.imageUri }} style={styles.image} contentFit="cover" />
-        <Pressable
-          style={styles.changePhotoButton}
-          onPress={handleChangePhoto}
-          disabled={isChangingPhoto}
-        >
-          <Text style={styles.changePhotoButtonText}>
-            {isChangingPhoto ? 'Speichert…' : '📷 Foto ändern'}
-          </Text>
-        </Pressable>
-      </View>
+    <FormScroll>
+      <PhotoPicker imageUri={item.imageUri} onPress={handleChangePhoto} busy={isChangingPhoto} />
 
-      <Pressable style={styles.buyButton} onPress={handleBuy}>
-        <Text style={styles.buyButtonText}>🛒 Als gekauft markieren</Text>
-      </Pressable>
+      <Button
+        label="Als gekauft markieren"
+        icon="cart"
+        variant="success"
+        onPress={handleBuy}
+        style={styles.buyButton}
+      />
 
-      <Text style={styles.label}>Name</Text>
-      <TextInput
-        style={styles.input}
+      <TextField
+        label="Name"
         value={name}
         onChangeText={setName}
-        onBlur={() => updateWishlistItem(item.id, { name: name.trim() || item.name })}
+        onBlur={commitFields}
         placeholder="Name des Kleidungsstücks"
-        placeholderTextColor={theme.colors.textMuted}
+        maxLength={LIMITS.name}
+        error={name.trim() ? null : 'Der Name darf nicht leer sein.'}
+        returnKeyType="done"
       />
 
-      <Text style={styles.label}>Preis</Text>
-      <TextInput
-        style={styles.input}
+      <TextField
+        label="Preis"
         value={price}
         onChangeText={setPrice}
-        onBlur={() => {
-          const parsed = price.trim() ? Number(price.trim().replace(',', '.')) : undefined;
-          updateWishlistItem(item.id, {
-            price: parsed !== undefined && !Number.isNaN(parsed) ? parsed : undefined,
-          });
-        }}
+        onBlur={commitFields}
         placeholder="z. B. 49,99"
-        placeholderTextColor={theme.colors.textMuted}
         keyboardType="decimal-pad"
+        maxLength={12}
+        error={parsedPrice === null ? PRICE_ERROR : null}
       />
 
-      <Text style={styles.label}>Link zum Shop</Text>
-      <TextInput
-        style={styles.input}
+      <TextField
+        label="Link zum Shop"
         value={link}
         onChangeText={setLink}
-        onBlur={() => updateWishlistItem(item.id, { link: link.trim() || undefined })}
+        onBlur={commitFields}
         placeholder="https://…"
-        placeholderTextColor={theme.colors.textMuted}
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
+        maxLength={LIMITS.link}
+        error={normalizedLink === null ? LINK_ERROR : null}
       />
       {item.link ? (
-        <Pressable onPress={handleOpenLink}>
-          <Text style={styles.linkText} numberOfLines={1}>
-            🔗 {item.link}
-          </Text>
-        </Pressable>
+        <Button
+          label={`${getUrlHost(item.link)} öffnen`}
+          icon="open"
+          variant="secondary"
+          size="sm"
+          onPress={handleOpenLink}
+          accessibilityHint="Öffnet den Shop-Link im Browser"
+          style={styles.linkButton}
+        />
       ) : null}
 
-      <Text style={styles.label}>Kategorie</Text>
-      <View style={styles.chipRow}>
-        {CATEGORIES.map((cat: { id: ClothingCategory; label: string; icon: string }) => (
+      <Text style={ui.label}>Kategorie</Text>
+      <View style={ui.chipRow}>
+        {CATEGORIES.map((cat) => (
           <CategoryChip
             key={cat.id}
             label={cat.label}
@@ -218,102 +210,26 @@ function WishlistItemDetailContent({ item }: { item: WishlistItem }) {
         ))}
       </View>
 
-      <Pressable style={styles.deleteButton} onPress={handleDelete}>
-        <Text style={styles.deleteButtonText}>Von Wunschliste entfernen</Text>
-      </Pressable>
-    </ScrollView>
+      <Button
+        label="Von Wunschliste entfernen"
+        icon="trash"
+        variant="dangerOutline"
+        onPress={handleDelete}
+        style={styles.deleteButton}
+      />
+    </FormScroll>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  centered: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: theme.spacing.xl,
-  },
-  mutedText: {
-    color: theme.colors.textMuted,
-  },
-  content: {
-    padding: theme.spacing.md,
-    paddingBottom: theme.spacing.xl,
-  },
-  imageWrap: {
-    marginBottom: theme.spacing.md,
-  },
-  image: {
-    width: '100%',
-    aspectRatio: 3 / 4,
-    borderRadius: theme.radius.lg,
-    backgroundColor: theme.colors.surface,
-  },
-  changePhotoButton: {
-    position: 'absolute',
-    right: theme.spacing.sm,
-    bottom: theme.spacing.sm,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-  },
-  changePhotoButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '600',
-    fontSize: 13,
-  },
+const useStyles = makeStyles((theme) => ({
   buyButton: {
-    backgroundColor: theme.colors.success,
-    borderRadius: theme.radius.pill,
-    paddingVertical: theme.spacing.md,
-    alignItems: 'center',
-    marginBottom: theme.spacing.lg,
+    marginTop: theme.spacing.md,
   },
-  buyButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 15,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.colors.text,
-    marginBottom: theme.spacing.sm,
+  linkButton: {
+    alignSelf: 'flex-start',
     marginTop: theme.spacing.sm,
-  },
-  input: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.sm,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    fontSize: 15,
-    color: theme.colors.text,
-    marginBottom: theme.spacing.sm,
-  },
-  linkText: {
-    color: theme.colors.primary,
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: theme.spacing.sm,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
   },
   deleteButton: {
     marginTop: theme.spacing.xl,
-    alignItems: 'center',
-    paddingVertical: theme.spacing.md,
   },
-  deleteButtonText: {
-    color: theme.colors.danger,
-    fontWeight: '600',
-    fontSize: 15,
-  },
-});
+}));

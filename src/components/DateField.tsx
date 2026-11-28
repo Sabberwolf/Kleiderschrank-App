@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
-import { theme } from '../theme';
+import { Modal, Platform, Pressable, Text, View } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { makeStyles, useTheme } from '../theme';
+import { Icon } from '../ui/Icon';
 
 interface Props {
   label: string;
@@ -11,24 +13,32 @@ interface Props {
 }
 
 function formatDisplayDate(date: Date): string {
-  return date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return date.toLocaleDateString('de-DE', {
+    weekday: 'short',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
 }
 
 export function DateField({ label, value, onChange, minimumDate }: Props) {
+  const theme = useTheme();
+  const styles = useStyles();
   const [show, setShow] = useState(false);
-
-  function handleChange(event: DateTimePickerEvent, selected?: Date) {
-    if (Platform.OS === 'android') {
-      setShow(false);
-    }
-    if (event.type === 'dismissed') return;
-    if (selected) onChange(selected);
-  }
+  const insets = useSafeAreaInsets();
+  const close = () => setShow(false);
 
   return (
     <View>
       <Text style={styles.label}>{label}</Text>
-      <Pressable style={styles.dateButton} onPress={() => setShow(true)}>
+      <Pressable
+        style={({ pressed }) => [styles.dateButton, pressed && styles.dateButtonPressed]}
+        onPress={() => setShow(true)}
+        accessibilityRole="button"
+        accessibilityLabel={`${label}: ${formatDisplayDate(value)}`}
+        accessibilityHint="Öffnet die Datumsauswahl"
+      >
+        <Icon name="calendar" size={17} color={theme.colors.textMuted} />
         <Text
           style={styles.dateButtonText}
           numberOfLines={1}
@@ -38,66 +48,107 @@ export function DateField({ label, value, onChange, minimumDate }: Props) {
           {formatDisplayDate(value)}
         </Text>
       </Pressable>
-      {show && (
-        <View style={styles.pickerWrap}>
+
+      {Platform.OS === 'ios' ? (
+        // Der Kalender bekommt ein eigenes Sheet in voller Breite - in der halbbreiten
+        // Formularspalte wäre er zu schmal, um ihn sauber zu bedienen.
+        <Modal visible={show} transparent animationType="fade" onRequestClose={close}>
+          <Pressable
+            style={styles.backdrop}
+            onPress={close}
+            accessibilityRole="button"
+            accessibilityLabel="Datumsauswahl schließen"
+          />
+          <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.spacing.sm }]}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>{label}</Text>
+              <Pressable onPress={close} hitSlop={12} accessibilityRole="button">
+                <Text style={styles.doneText}>Fertig</Text>
+              </Pressable>
+            </View>
+            <DateTimePicker
+              value={value}
+              mode="date"
+              display="inline"
+              locale="de-DE"
+              themeVariant={theme.dark ? 'dark' : 'light'}
+              accentColor={theme.colors.primary}
+              minimumDate={minimumDate}
+              onValueChange={(_event, selected) => onChange(selected)}
+            />
+          </View>
+        </Modal>
+      ) : (
+        show && (
           <DateTimePicker
             value={value}
             mode="date"
-            display={Platform.OS === 'ios' ? 'inline' : 'default'}
-            onChange={handleChange}
+            display="default"
             minimumDate={minimumDate}
+            onValueChange={(_event, selected) => {
+              close();
+              onChange(selected);
+            }}
+            onDismiss={close}
           />
-          {Platform.OS === 'ios' && (
-            <Pressable style={styles.doneButton} onPress={() => setShow(false)}>
-              <Text style={styles.doneButtonText}>Fertig</Text>
-            </Pressable>
-          )}
-        </View>
+        )
       )}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((theme) => ({
   label: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: theme.font.small,
+    fontWeight: '700',
     color: theme.colors.text,
     marginBottom: theme.spacing.sm,
-    marginTop: theme.spacing.sm,
+    marginTop: theme.spacing.md,
   },
   dateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.sm,
     borderWidth: 1,
     borderColor: theme.colors.border,
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.sm + 2,
-    minHeight: 44,
-    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.sm + 4,
+    minHeight: 48,
+  },
+  dateButtonPressed: {
+    opacity: 0.75,
   },
   dateButtonText: {
-    fontSize: 15,
-    lineHeight: 20,
+    flex: 1,
+    fontSize: theme.font.body,
     color: theme.colors.text,
   },
-  pickerWrap: {
+  backdrop: {
+    flex: 1,
+    backgroundColor: theme.colors.overlay,
+  },
+  sheet: {
     backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    marginTop: theme.spacing.sm,
-    overflow: 'hidden',
+    borderTopLeftRadius: theme.radius.lg,
+    borderTopRightRadius: theme.radius.lg,
+    paddingHorizontal: theme.spacing.md,
+    paddingTop: theme.spacing.md,
   },
-  doneButton: {
+  sheetHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: theme.spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
+    justifyContent: 'space-between',
+    marginBottom: theme.spacing.sm,
   },
-  doneButtonText: {
-    color: theme.colors.primary,
+  sheetTitle: {
+    fontSize: theme.font.title,
     fontWeight: '700',
-    fontSize: 14,
+    color: theme.colors.text,
   },
-});
+  doneText: {
+    color: theme.colors.primaryText,
+    fontWeight: '700',
+    fontSize: theme.font.body,
+  },
+}));

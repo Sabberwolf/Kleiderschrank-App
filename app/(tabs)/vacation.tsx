@@ -1,206 +1,148 @@
 import { useMemo } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useCloset } from '../../src/context/ClosetContext';
-import { ClothingCard } from '../../src/components/ClothingCard';
 import { SwipeableRow } from '../../src/components/SwipeableRow';
 import { TripCard } from '../../src/components/TripCard';
-import { findOverlappingTrips } from '../../src/utils/tripUtils';
-import { theme } from '../../src/theme';
+import { buildPackingList, getPackingProgress } from '../../src/utils/packing';
+import {
+  findOverlappingTrips,
+  getTripStatus,
+  sortTripsForDisplay,
+} from '../../src/utils/tripUtils';
+import { makeStyles, useTheme } from '../../src/theme';
+import { EmptyState } from '../../src/ui/EmptyState';
+import { Fab } from '../../src/ui/Fab';
+import { LoadingView } from '../../src/ui/LoadingView';
+import { useUi } from '../../src/ui/styles';
 import type { Trip } from '../../src/types';
 
 export default function VacationScreen() {
-  const { trips, vacationItems, togglePacked, deleteTrip, isLoading } = useCloset();
+  const { trips, outfitsById, itemsById, deleteTrip, isLoading } = useCloset();
+  const theme = useTheme();
+  const styles = useStyles();
+  const ui = useUi();
 
-  const sortedTrips = useMemo(
-    () => [...trips].sort((a, b) => a.startDate.localeCompare(b.startDate)),
-    [trips]
-  );
+  const { current, past } = useMemo(() => {
+    const sorted = sortTripsForDisplay(trips).map((trip) => ({
+      trip,
+      progress: getPackingProgress(buildPackingList(trip, outfitsById, itemsById)),
+      overlapping: findOverlappingTrips(trips, trip.startDate, trip.endDate, trip.id),
+    }));
+    return {
+      current: sorted.filter((entry) => getTripStatus(entry.trip) !== 'past'),
+      past: sorted.filter((entry) => getTripStatus(entry.trip) === 'past'),
+    };
+  }, [trips, outfitsById, itemsById]);
 
   function handleDeleteTrip(trip: Trip) {
-    Alert.alert('Reise löschen', `Möchtest du „${trip.name}" wirklich löschen?`, [
-      { text: 'Abbrechen', style: 'cancel' },
-      { text: 'Löschen', style: 'destructive', onPress: () => deleteTrip(trip.id) },
-    ]);
+    Alert.alert(
+      'Reise löschen',
+      `Möchtest du „${trip.name}“ mitsamt Packliste wirklich löschen? Deine Kleidungsstücke und Outfits bleiben erhalten.`,
+      [
+        { text: 'Abbrechen', style: 'cancel' },
+        { text: 'Löschen', style: 'destructive', onPress: () => deleteTrip(trip.id) },
+      ]
+    );
   }
 
   if (isLoading) {
+    return <LoadingView />;
+  }
+
+  if (trips.length === 0) {
     return (
-      <View style={styles.centered}>
-        <Text style={styles.mutedText}>Lade…</Text>
+      <View style={ui.screen}>
+        <EmptyState
+          icon="airplaneOutline"
+          title="Noch keine Reise geplant"
+          description="Lege eine Reise an: Du bekommst die Wettervorhersage fürs Ziel, Outfit-Vorschläge und eine Packliste zum Abhaken."
+          actionLabel="Reise planen"
+          onAction={() => router.push('/create-trip')}
+        />
       </View>
     );
   }
 
+  const renderTrip = ({ trip, progress, overlapping }: (typeof current)[number]) => (
+    <View key={trip.id} style={styles.tripWrap}>
+      <SwipeableRow
+        actions={[
+          {
+            key: 'delete',
+            label: 'Löschen',
+            icon: 'trash',
+            color: theme.colors.danger,
+            onPress: () => handleDeleteTrip(trip),
+          },
+        ]}
+      >
+        <TripCard
+          trip={trip}
+          overlappingTrips={overlapping}
+          progress={progress}
+          onPress={() => router.push({ pathname: '/trip/[id]', params: { id: trip.id } })}
+        />
+      </SwipeableRow>
+    </View>
+  );
+
   return (
-    <View style={styles.container}>
-      <FlatList
-        data={vacationItems}
-        keyExtractor={(item) => item.id}
-        numColumns={2}
-        columnWrapperStyle={styles.row}
-        contentContainerStyle={styles.list}
-        ListHeaderComponent={
-          <View>
-            <View style={styles.topBar}>
-              <Text style={styles.sectionTitle}>Meine Reisen</Text>
-              <Pressable
-                style={styles.addTripButton}
-                onPress={() => router.push('/create-trip')}
-              >
-                <Text style={styles.addButtonText}>+ Reise hinzufügen</Text>
-              </Pressable>
-            </View>
-
-            {sortedTrips.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Noch keine Reise geplant. Tippe auf "+ Reise hinzufügen".
-              </Text>
-            ) : (
-              sortedTrips.map((trip) => (
-                <View key={trip.id} style={styles.tripWrap}>
-                  <SwipeableRow
-                    actions={[
-                      {
-                        key: 'delete',
-                        label: 'Löschen',
-                        icon: '🗑️',
-                        color: theme.colors.danger,
-                        onPress: () => handleDeleteTrip(trip),
-                      },
-                    ]}
-                  >
-                    <TripCard
-                      trip={trip}
-                      overlappingTrips={findOverlappingTrips(
-                        trips,
-                        trip.startDate,
-                        trip.endDate,
-                        trip.id
-                      )}
-                      onPress={() =>
-                        router.push({ pathname: '/trip/[id]', params: { id: trip.id } })
-                      }
-                    />
-                  </SwipeableRow>
-                </View>
-              ))
-            )}
-
-            <View style={[styles.topBar, styles.packedTopBar]}>
-              <Text style={styles.sectionTitle}>Eingepackte Kleidung</Text>
-              <Pressable
-                style={styles.addButton}
-                onPress={() =>
-                  router.push({ pathname: '/pick-items', params: { target: 'vacation' } })
-                }
-              >
-                <Text style={styles.addButtonText}>+ Kleidung hinzufügen</Text>
-              </Pressable>
-            </View>
-            <Text style={styles.hint}>Nach links wischen: Auspacken</Text>
-          </View>
-        }
-        ListEmptyComponent={
-          <Text style={styles.emptyText}>
-            Noch nichts eingepackt. Tippe auf "+ Kleidung hinzufügen".
-          </Text>
-        }
-        renderItem={({ item }) => (
-          <View style={styles.cardWrap}>
-            <SwipeableRow
-              actions={[
-                {
-                  key: 'unpack',
-                  label: 'Auspacken',
-                  icon: '📤',
-                  color: theme.colors.success,
-                  onPress: () => togglePacked(item.id),
-                },
-              ]}
-            >
-              <ClothingCard
-                item={item}
-                showStatusBadges={false}
-                onPress={() =>
-                  router.push({ pathname: '/item/[id]', params: { id: item.id } })
-                }
-              />
-            </SwipeableRow>
-          </View>
+    <View style={ui.screen}>
+      <ScrollView contentContainerStyle={styles.content}>
+        {current.length === 0 ? (
+          <EmptyState
+            compact
+            icon="airplaneOutline"
+            title="Keine anstehende Reise"
+            description="Plane die nächste Reise, um Outfits auszuwählen und die Packliste abzuhaken."
+            actionLabel="Reise planen"
+            onAction={() => router.push('/create-trip')}
+            style={styles.emptyCurrent}
+          />
+        ) : (
+          current.map(renderTrip)
         )}
+
+        {past.length > 0 && (
+          <>
+            <Text style={[ui.sectionTitle, styles.pastTitle]} accessibilityRole="header">
+              Vergangene Reisen
+            </Text>
+            {past.map(renderTrip)}
+          </>
+        )}
+        <Text style={[ui.hint, styles.hint]}>
+          Tippe eine Reise an, um Packliste und Wetter zu sehen. Nach links wischen zum Löschen.
+        </Text>
+      </ScrollView>
+      <Fab
+        label="Reise"
+        accessibilityLabel="Reise hinzufügen"
+        onPress={() => router.push('/create-trip')}
       />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  centered: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: theme.spacing.xl,
-  },
-  mutedText: {
-    color: theme.colors.textMuted,
-  },
-  emptyText: {
-    color: theme.colors.textMuted,
-    fontSize: 14,
-    lineHeight: 20,
-    marginBottom: theme.spacing.md,
-  },
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: theme.colors.text,
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: theme.spacing.sm,
-  },
-  packedTopBar: {
-    marginTop: theme.spacing.lg,
-  },
-  hint: {
-    fontSize: 11,
-    color: theme.colors.textMuted,
-    marginBottom: theme.spacing.sm,
-  },
-  addTripButton: {
-    backgroundColor: theme.colors.travel,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.pill,
-  },
-  addButton: {
-    backgroundColor: theme.colors.primary,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.pill,
-  },
-  addButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '600',
-    fontSize: 13,
-  },
-  list: {
+const useStyles = makeStyles((theme) => ({
+  content: {
     padding: theme.spacing.md,
-  },
-  row: {
-    justifyContent: 'space-between',
-  },
-  cardWrap: {
-    width: '47%',
-    marginBottom: theme.spacing.md,
+    paddingBottom: theme.spacing.xl * 3,
   },
   tripWrap: {
-    marginBottom: theme.spacing.md,
+    marginBottom: theme.spacing.sm + 4,
   },
-});
+  emptyCurrent: {
+    marginBottom: theme.spacing.sm,
+  },
+  pastTitle: {
+    marginTop: theme.spacing.md,
+    marginBottom: theme.spacing.sm + 4,
+  },
+  hint: {
+    textAlign: 'center',
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: theme.spacing.sm,
+  },
+}));

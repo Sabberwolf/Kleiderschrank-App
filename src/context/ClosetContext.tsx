@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { Alert } from 'react-native';
 import type {
   ClothingItem,
   NewClothingItem,
@@ -18,450 +19,878 @@ import type {
   WishlistItem,
 } from '../types';
 import {
-  loadHomeCity,
-  loadItems,
-  loadOutfits,
-  loadTrips,
-  loadWearLog,
-  loadWishlist,
+  clearStoredCloset,
+  loadCloset,
   saveHomeCity,
   saveItems,
   saveOutfits,
   saveTrips,
   saveWearLog,
   saveWishlist,
+  setWriteErrorListener,
 } from '../storage/closetStorage';
-import { copyImagePermanently, deleteImage } from '../storage/imageStorage';
-import { getPackReminderDate, toISODate } from '../utils/tripUtils';
+import { deleteAllImages, deleteImage, deleteOrphanedImages } from '../storage/imageStorage';
+import { repairReferences, type ClosetData } from '../storage/sanitize';
+import { createId } from '../utils/id';
+import { getPackedItemIds } from '../utils/packing';
+import { getPackReminderDate, parseISODate, toISODate } from '../utils/tripUtils';
+import { cleanText, isISODate, LIMITS } from '../utils/validation';
+import { buildWearIndex, findWearEntryForDay, type ItemWearInfo } from '../utils/wearStats';
 import {
+  cancelAllNotifications,
   cancelNotification,
+  getScheduledNotificationIds,
+  hasNotificationPermission,
   scheduleNotificationAt,
   sendImmediateNotification,
 } from '../services/notifications';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  loadNotificationPrefs,
+  resetNotificationPrefs,
+  saveNotificationPrefs,
+  type NotificationPrefs,
+} from '../services/preferences';
+import { clearRemoveBgApiKey } from '../services/settings';
 
 const LAUNDRY_FULL_THRESHOLD = 8;
 
-async function schedulePackReminder(trip: {
-  name: string;
-  startDate: string;
-}): Promise<string | undefined> {
-  const reminderDate = getPackReminderDate(trip.startDate);
+function schedulePackReminder(
+  trip: Pick<Trip, 'name' | 'startDate'>,
+  options?: { askForPermission?: boolean }
+): Promise<string | undefined> {
   return scheduleNotificationAt(
-    reminderDate,
+    getPackReminderDate(trip.startDate),
     'Reise steht bevor 🧳',
-    `Deine Reise "${trip.name}" startet morgen – schon eingepackt?`
+    `Deine Reise „${trip.name}“ startet morgen – schon eingepackt?`,
+    options
   );
 }
+
+export type ClosetStatus = 'loading' | 'ready' | 'error';
 
 interface ClosetContextValue {
   items: ClothingItem[];
   outfits: Outfit[];
   trips: Trip[];
   wearLog: WearLogEntry[];
+  wishlist: WishlistItem[];
   homeCity: string;
+  status: ClosetStatus;
   isLoading: boolean;
+  /** Lädt die gespeicherten Daten erneut (nach einem Ladefehler). */
+  reload: () => void;
   visibleItems: ClothingItem[];
   laundryItems: ClothingItem[];
-  vacationItems: ClothingItem[];
-  addItem: (item: NewClothingItem) => Promise<void>;
-  updateItem: (id: string, changes: Partial<ClothingItem>) => Promise<void>;
-  deleteItem: (id: string) => Promise<void>;
-  deleteItems: (ids: string[]) => Promise<void>;
-  toggleLaundry: (id: string) => Promise<void>;
-  togglePacked: (id: string) => Promise<void>;
-  addItemsToLaundry: (ids: string[]) => Promise<void>;
-  addItemsToVacation: (ids: string[]) => Promise<void>;
-  addOutfit: (itemIds: string[], name?: string) => Promise<string>;
-  addOutfits: (newOutfitsData: { itemIds: string[]; name?: string }[]) => Promise<string[]>;
-  toggleFavoriteOutfit: (id: string) => Promise<void>;
-  deleteOutfit: (id: string) => Promise<void>;
-  addTrip: (trip: NewTrip) => Promise<void>;
-  updateTrip: (id: string, changes: Partial<Trip>) => Promise<void>;
-  deleteTrip: (id: string) => Promise<void>;
-  logWear: (itemIds: string[], outfitId?: string) => Promise<void>;
-  deleteWearLogEntry: (id: string) => Promise<void>;
-  setHomeCity: (city: string) => Promise<void>;
-  wishlist: WishlistItem[];
-  addWishlistItem: (item: NewWishlistItem) => Promise<void>;
-  updateWishlistItem: (id: string, changes: Partial<WishlistItem>) => Promise<void>;
-  deleteWishlistItem: (id: string) => Promise<void>;
-  buyWishlistItem: (id: string) => Promise<void>;
+  itemsById: Map<string, ClothingItem>;
+  outfitsById: Map<string, Outfit>;
+  /** Teile, die für eine laufende oder anstehende Reise bereits im Koffer liegen. */
+  packedItemIds: ReadonlySet<string>;
+  /** Trage-Statistik je Kleidungsstück, einmal pro Datenänderung berechnet. */
+  wearIndex: Map<string, ItemWearInfo>;
+  addItem: (item: NewClothingItem) => string;
+  /** Legt mehrere Teile in einem Schritt an (Schnell-Erfassung). */
+  addItems: (items: NewClothingItem[]) => string[];
+  updateItem: (id: string, changes: Partial<ClothingItem>) => void;
+  deleteItem: (id: string) => void;
+  deleteItems: (ids: string[]) => void;
+  toggleLaundry: (id: string) => void;
+  addItemsToLaundry: (ids: string[]) => void;
+  /** Nimmt Teile aus der Wäsche und merkt sich den Waschzeitpunkt. */
+  markItemsWashed: (ids: string[]) => void;
+  addOutfit: (itemIds: string[], name?: string) => string;
+  addOutfits: (newOutfitsData: { itemIds: string[]; name?: string }[]) => string[];
+  updateOutfit: (id: string, changes: { name?: string; itemIds?: string[] }) => void;
+  toggleFavoriteOutfit: (id: string) => void;
+  deleteOutfit: (id: string) => void;
+  addTrip: (trip: NewTrip) => string;
+  updateTrip: (id: string, changes: Partial<Trip>) => void;
+  deleteTrip: (id: string) => void;
+  /** Setzt einzelne Teile auf die Packliste einer Reise. */
+  addItemsToTrip: (tripId: string, itemIds: string[]) => void;
+  /** Nimmt ein einzeln ergänztes Teil wieder von der Packliste. */
+  removeItemFromTrip: (tripId: string, itemId: string) => void;
+  /** Hakt Teile der Packliste als eingepackt ab bzw. nimmt den Haken zurück. */
+  setItemsPacked: (tripId: string, itemIds: string[], packed: boolean) => void;
+  /** Trägt einen Tragetag ein – ohne Datum für heute. Künftige Tage werden ignoriert. */
+  logWear: (itemIds: string[], outfitId?: string, dateISO?: string) => void;
+  deleteWearLogEntry: (id: string) => void;
+  /** Trägt "an diesem Tag getragen" ein bzw. nimmt es zurück. Gibt den neuen Zustand zurück. */
+  toggleWornOn: (dateISO: string, itemIds: string[], outfitId?: string) => boolean;
+  /** Wie `toggleWornOn` für den heutigen Tag. */
+  toggleWornToday: (itemIds: string[], outfitId?: string) => boolean;
+  notificationPrefs: NotificationPrefs;
+  setNotificationPrefs: (changes: Partial<NotificationPrefs>) => void;
+  setHomeCity: (city: string) => void;
+  addWishlistItem: (item: NewWishlistItem) => string;
+  updateWishlistItem: (id: string, changes: Partial<WishlistItem>) => void;
+  deleteWishlistItem: (id: string) => void;
+  /** Verschiebt einen Wunsch in den Kleiderschrank und gibt die ID des neuen Teils zurück. */
+  buyWishlistItem: (id: string) => string | null;
+  /** Ersetzt den gesamten Datenbestand (Wiederherstellen eines Backups). */
+  replaceAllData: (data: ClosetData & { homeCity: string }) => Promise<void>;
+  /** Löscht unwiderruflich alle Daten, Fotos, Erinnerungen und den remove.bg-Key. */
+  clearAllData: () => Promise<void>;
 }
 
 const ClosetContext = createContext<ClosetContextValue | undefined>(undefined);
 
+/**
+ * Hält eine Liste gleichzeitig als React-State (fürs Rendern) und in einer Ref (für
+ * Änderungen). Änderungen lesen immer den neuesten Stand aus der Ref – so gehen auch bei
+ * mehreren Aktionen innerhalb eines Renders keine Updates verloren.
+ */
+function usePersistedList<T>(save: (next: T[]) => void) {
+  const [value, setValue] = useState<T[]>([]);
+  const ref = useRef<T[]>([]);
+
+  const hydrate = useCallback((next: T[]) => {
+    ref.current = next;
+    setValue(next);
+  }, []);
+
+  const commit = useCallback(
+    (next: T[]) => {
+      if (next === ref.current) return;
+      ref.current = next;
+      setValue(next);
+      save(next);
+    },
+    [save]
+  );
+
+  return { value, ref, hydrate, commit };
+}
+
+function normalizeTrip(trip: Trip): Trip {
+  const startDate = trip.startDate;
+  const endDate = isISODate(trip.endDate) && trip.endDate >= startDate ? trip.endDate : startDate;
+  return {
+    ...trip,
+    name: cleanText(trip.name, LIMITS.name) || 'Reise',
+    destination: cleanText(trip.destination, LIMITS.city),
+    endDate,
+    outfitIds: [...new Set(trip.outfitIds)],
+    packItemIds: [...new Set(trip.packItemIds)],
+    packedItemIds: [...new Set(trip.packedItemIds)],
+  };
+}
+
 export function ClosetProvider({ children }: { children: React.ReactNode }) {
-  const [items, setItems] = useState<ClothingItem[]>([]);
-  const [outfits, setOutfits] = useState<Outfit[]>([]);
-  const [trips, setTrips] = useState<Trip[]>([]);
-  const [wearLog, setWearLog] = useState<WearLogEntry[]>([]);
+  const items = usePersistedList<ClothingItem>(saveItems);
+  const outfits = usePersistedList<Outfit>(saveOutfits);
+  const trips = usePersistedList<Trip>(saveTrips);
+  const wearLog = usePersistedList<WearLogEntry>(saveWearLog);
+  const wishlist = usePersistedList<WishlistItem>(saveWishlist);
   const [homeCity, setHomeCityState] = useState('');
-  const [wishlist, setWishlist] = useState<WishlistItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [status, setStatus] = useState<ClosetStatus>('loading');
+  const [notificationPrefs, setNotificationPrefsState] = useState(DEFAULT_NOTIFICATION_PREFS);
+  const notificationPrefsRef = useRef(DEFAULT_NOTIFICATION_PREFS);
 
-  useEffect(() => {
-    (async () => {
-      const [loadedItems, loadedOutfits, loadedTrips, loadedWearLog, loadedHomeCity, loadedWishlist] =
-        await Promise.all([
-          loadItems(),
-          loadOutfits(),
-          loadTrips(),
-          loadWearLog(),
-          loadHomeCity(),
-          loadWishlist(),
-        ]);
-      setItems(loadedItems);
-      setOutfits(loadedOutfits);
-      setTrips(loadedTrips);
-      setWearLog(loadedWearLog);
-      setHomeCityState(loadedHomeCity);
-      setWishlist(loadedWishlist);
-      setIsLoading(false);
-    })();
-  }, []);
+  const previousLaundryCount = useRef<number | null>(null);
+  const reminderQueue = useRef<Promise<void>>(Promise.resolve());
 
-  const persistItems = useCallback((next: ClothingItem[]) => {
-    setItems(next);
-    saveItems(next);
-  }, []);
+  // Die hydrate/commit-Funktionen sind stabil; als lokale Konstanten lassen sie sich in den
+  // Callbacks unten verwenden, ohne dass diese bei jedem Render neu entstehen.
+  const { ref: itemsRef, commit: commitItems, hydrate: hydrateItems } = items;
+  const { ref: outfitsRef, commit: commitOutfits, hydrate: hydrateOutfits } = outfits;
+  const { ref: tripsRef, commit: commitTrips, hydrate: hydrateTrips } = trips;
+  const { ref: wearLogRef, commit: commitWearLog, hydrate: hydrateWearLog } = wearLog;
+  const { ref: wishlistRef, commit: commitWishlist, hydrate: hydrateWishlist } = wishlist;
 
-  const persistOutfits = useCallback((next: Outfit[]) => {
-    setOutfits(next);
-    saveOutfits(next);
-  }, []);
-
-  const persistTrips = useCallback((next: Trip[]) => {
-    setTrips(next);
-    saveTrips(next);
-  }, []);
-
-  const persistWearLog = useCallback((next: WearLogEntry[]) => {
-    setWearLog(next);
-    saveWearLog(next);
-  }, []);
-
-  const persistWishlist = useCallback((next: WishlistItem[]) => {
-    setWishlist(next);
-    saveWishlist(next);
-  }, []);
-
-  const addItem = useCallback(
-    async (item: NewClothingItem) => {
-      const newItem: ClothingItem = {
-        ...item,
-        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        createdAt: Date.now(),
-      };
-      persistItems([newItem, ...items]);
-    },
-    [items, persistItems]
-  );
-
-  const updateItem = useCallback(
-    async (id: string, changes: Partial<ClothingItem>) => {
-      persistItems(items.map((it) => (it.id === id ? { ...it, ...changes } : it)));
-    },
-    [items, persistItems]
-  );
-
-  const deleteItem = useCallback(
-    async (id: string) => {
-      const target = items.find((it) => it.id === id);
-      if (target) {
-        deleteImage(target.imageUri);
+  const setTripReminderId = useCallback(
+    (tripId: string, notificationId: string | undefined) => {
+      const current = tripsRef.current;
+      if (!current.some((t) => t.id === tripId)) {
+        // Reise wurde inzwischen gelöscht - die frisch geplante Erinnerung wieder entfernen.
+        if (notificationId) cancelNotification(notificationId);
+        return;
       }
-      persistItems(items.filter((it) => it.id !== id));
-      persistOutfits(
-        outfits
-          .map((o) => ({ ...o, itemIds: o.itemIds.filter((itemId) => itemId !== id) }))
-          .filter((o) => o.itemIds.length > 0)
+      commitTrips(
+        current.map((t) =>
+          t.id === tripId ? { ...t, packReminderNotificationId: notificationId } : t
+        )
       );
     },
-    [items, outfits, persistItems, persistOutfits]
+    [tripsRef, commitTrips]
+  );
+
+  /** Plant die Pack-Erinnerung einer Reise neu. Läuft strikt nacheinander. */
+  const refreshTripReminder = useCallback(
+    (tripId: string) => {
+      reminderQueue.current = reminderQueue.current
+        .then(async () => {
+          const trip = tripsRef.current.find((t) => t.id === tripId);
+          if (!trip) return;
+          if (trip.packReminderNotificationId) {
+            await cancelNotification(trip.packReminderNotificationId);
+          }
+          setTripReminderId(
+            tripId,
+            notificationPrefsRef.current.tripReminders ? await schedulePackReminder(trip) : undefined
+          );
+        })
+        .catch(() => {});
+    },
+    [tripsRef, setTripReminderId]
+  );
+
+  /**
+   * Stellt beim Start verloren gegangene Erinnerungen wieder her (z. B. nach einer
+   * Neuinstallation) – ohne dabei ungefragt den Berechtigungs-Dialog zu öffnen.
+   */
+  const restoreMissingReminders = useCallback(() => {
+    reminderQueue.current = reminderQueue.current
+      .then(async () => {
+        if (!notificationPrefsRef.current.tripReminders) return;
+        if (!(await hasNotificationPermission())) return;
+        const scheduled = await getScheduledNotificationIds();
+        if (!scheduled) return;
+        for (const trip of tripsRef.current) {
+          const isDue = getPackReminderDate(trip.startDate).getTime() > Date.now();
+          const isScheduled =
+            trip.packReminderNotificationId !== undefined &&
+            scheduled.has(trip.packReminderNotificationId);
+          if (isDue && !isScheduled) {
+            const id = await schedulePackReminder(trip, { askForPermission: false });
+            if (id) setTripReminderId(trip.id, id);
+          }
+        }
+      })
+      .catch(() => {});
+  }, [tripsRef, setTripReminderId]);
+
+  const load = useCallback(async () => {
+    setStatus('loading');
+    try {
+      const prefs = await loadNotificationPrefs();
+      notificationPrefsRef.current = prefs;
+      setNotificationPrefsState(prefs);
+      const data = await loadCloset();
+      hydrateItems(data.items);
+      hydrateOutfits(data.outfits);
+      hydrateTrips(data.trips);
+      hydrateWearLog(data.wearLog);
+      hydrateWishlist(data.wishlist);
+      setHomeCityState(data.homeCity);
+      previousLaundryCount.current = data.items.filter((it) => it.inLaundry).length;
+      setStatus('ready');
+
+      if (data.wasMigrated) {
+        // Umgestellte Daten sofort sichern, damit die Umstellung nur einmal nötig ist.
+        saveItems(data.items);
+        saveTrips(data.trips);
+      }
+
+      if (data.hadCorruptData) {
+        Alert.alert(
+          'Daten teilweise unlesbar',
+          'Ein Teil der gespeicherten Daten war beschädigt und konnte nicht geladen werden. ' +
+            'Die App wurde für diesen Bereich zurückgesetzt; die Fotos bleiben erhalten.'
+        );
+      } else {
+        // Nur aufräumen, wenn alle Daten sicher gelesen wurden - sonst könnten Fotos
+        // gelöscht werden, deren Einträge lediglich nicht geladen werden konnten.
+        deleteOrphanedImages([...data.items, ...data.wishlist].map((it) => it.imageUri));
+      }
+      restoreMissingReminders();
+    } catch {
+      setStatus('error');
+    }
+  }, [
+    hydrateItems,
+    hydrateOutfits,
+    hydrateTrips,
+    hydrateWearLog,
+    hydrateWishlist,
+    restoreMissingReminders,
+  ]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    let alreadyWarned = false;
+    setWriteErrorListener(() => {
+      if (alreadyWarned) return;
+      alreadyWarned = true;
+      Alert.alert(
+        'Speichern fehlgeschlagen',
+        'Deine letzte Änderung konnte nicht gesichert werden. Bitte prüfe, ob auf dem Gerät ' +
+          'noch Speicherplatz frei ist.'
+      );
+    });
+    return () => setWriteErrorListener(null);
+  }, []);
+
+  /** Entfernt nach dem Löschen alle Verweise auf nicht mehr vorhandene Einträge. */
+  const pruneDanglingReferences = useCallback(() => {
+    const repaired = repairReferences({
+      items: itemsRef.current,
+      outfits: outfitsRef.current,
+      trips: tripsRef.current,
+      wearLog: wearLogRef.current,
+      wishlist: wishlistRef.current,
+    });
+    commitOutfits(repaired.outfits);
+    commitTrips(repaired.trips);
+    commitWearLog(repaired.wearLog);
+  }, [
+    itemsRef,
+    outfitsRef,
+    tripsRef,
+    wearLogRef,
+    wishlistRef,
+    commitOutfits,
+    commitTrips,
+    commitWearLog,
+  ]);
+
+  const updateItemsWhere = useCallback(
+    (ids: string[], change: (item: ClothingItem) => ClothingItem) => {
+      const idSet = new Set(ids);
+      let changed = false;
+      const next = itemsRef.current.map((it) => {
+        if (!idSet.has(it.id)) return it;
+        const updated = change(it);
+        if (updated !== it) changed = true;
+        return updated;
+      });
+      if (changed) commitItems(next);
+    },
+    [itemsRef, commitItems]
+  );
+
+  const addItems = useCallback(
+    (newItemsData: NewClothingItem[]) => {
+      const now = Date.now();
+      // Leicht versetzte Zeitstempel, damit "Neueste zuerst" die Auswahl-Reihenfolge behält.
+      const newItems: ClothingItem[] = newItemsData.map((item, index) => ({
+        ...item,
+        name: cleanText(item.name, LIMITS.name),
+        size: cleanText(item.size, LIMITS.size) || undefined,
+        id: createId(),
+        createdAt: now + (newItemsData.length - 1 - index),
+      }));
+      if (newItems.length > 0) commitItems([...newItems, ...itemsRef.current]);
+      return newItems.map((item) => item.id);
+    },
+    [itemsRef, commitItems]
+  );
+
+  const addItem = useCallback((item: NewClothingItem) => addItems([item])[0], [addItems]);
+
+  const updateItem = useCallback(
+    (id: string, changes: Partial<ClothingItem>) => {
+      updateItemsWhere([id], (it) => {
+        const next = { ...it, ...changes, id: it.id, createdAt: it.createdAt };
+        if ('name' in changes) next.name = cleanText(changes.name, LIMITS.name);
+        if ('size' in changes) next.size = cleanText(changes.size, LIMITS.size) || undefined;
+        return next;
+      });
+    },
+    [updateItemsWhere]
   );
 
   const deleteItems = useCallback(
-    async (ids: string[]) => {
+    (ids: string[]) => {
       const idSet = new Set(ids);
-      for (const target of items) {
-        if (idSet.has(target.id)) {
-          deleteImage(target.imageUri);
+      const remaining: ClothingItem[] = [];
+      for (const item of itemsRef.current) {
+        if (idSet.has(item.id)) {
+          deleteImage(item.imageUri);
+        } else {
+          remaining.push(item);
         }
       }
-      persistItems(items.filter((it) => !idSet.has(it.id)));
-      persistOutfits(
-        outfits
-          .map((o) => ({ ...o, itemIds: o.itemIds.filter((itemId) => !idSet.has(itemId)) }))
-          .filter((o) => o.itemIds.length > 0)
+      if (remaining.length === itemsRef.current.length) return;
+      commitItems(remaining);
+      pruneDanglingReferences();
+    },
+    [itemsRef, commitItems, pruneDanglingReferences]
+  );
+
+  const deleteItem = useCallback((id: string) => deleteItems([id]), [deleteItems]);
+
+  const addItemsToLaundry = useCallback(
+    (ids: string[]) => updateItemsWhere(ids, (it) => (it.inLaundry ? it : { ...it, inLaundry: true })),
+    [updateItemsWhere]
+  );
+
+  const markItemsWashed = useCallback(
+    (ids: string[]) => {
+      const washedAt = Date.now();
+      updateItemsWhere(ids, (it) =>
+        it.inLaundry ? { ...it, inLaundry: false, lastWashedAt: washedAt } : it
       );
     },
-    [items, outfits, persistItems, persistOutfits]
+    [updateItemsWhere]
   );
 
   const toggleLaundry = useCallback(
-    async (id: string) => {
-      persistItems(
-        items.map((it) => {
-          if (it.id !== id) return it;
-          const nextInLaundry = !it.inLaundry;
+    (id: string) => {
+      const item = itemsRef.current.find((it) => it.id === id);
+      if (!item) return;
+      if (item.inLaundry) {
+        markItemsWashed([id]);
+      } else {
+        addItemsToLaundry([id]);
+      }
+    },
+    [itemsRef, markItemsWashed, addItemsToLaundry]
+  );
+
+  const addOutfits = useCallback(
+    (newOutfitsData: { itemIds: string[]; name?: string }[]) => {
+      const knownItemIds = new Set(itemsRef.current.map((it) => it.id));
+      const now = Date.now();
+      const newOutfits: Outfit[] = [];
+      for (const data of newOutfitsData) {
+        const itemIds = [...new Set(data.itemIds)].filter((id) => knownItemIds.has(id));
+        if (itemIds.length === 0) continue;
+        newOutfits.push({
+          id: createId(),
+          name: cleanText(data.name, LIMITS.name) || undefined,
+          itemIds,
+          isFavorite: false,
+          createdAt: now,
+        });
+      }
+      if (newOutfits.length > 0) commitOutfits([...newOutfits, ...outfitsRef.current]);
+      return newOutfits.map((o) => o.id);
+    },
+    [itemsRef, outfitsRef, commitOutfits]
+  );
+
+  const addOutfit = useCallback(
+    (itemIds: string[], name?: string) => addOutfits([{ itemIds, name }])[0] ?? '',
+    [addOutfits]
+  );
+
+  const updateOutfit = useCallback(
+    (id: string, changes: { name?: string; itemIds?: string[] }) => {
+      const knownItemIds = new Set(itemsRef.current.map((it) => it.id));
+      commitOutfits(
+        outfitsRef.current.map((outfit) => {
+          if (outfit.id !== id) return outfit;
+          const next = { ...outfit };
+          if ('name' in changes) next.name = cleanText(changes.name, LIMITS.name) || undefined;
+          if (changes.itemIds) {
+            const itemIds = [...new Set(changes.itemIds)].filter((itemId) =>
+              knownItemIds.has(itemId)
+            );
+            // Ein Outfit ohne Teile gibt es nicht - dann bleibt die bisherige Auswahl.
+            if (itemIds.length > 0) next.itemIds = itemIds;
+          }
+          return next;
+        })
+      );
+    },
+    [itemsRef, outfitsRef, commitOutfits]
+  );
+
+  const toggleFavoriteOutfit = useCallback(
+    (id: string) =>
+      commitOutfits(
+        outfitsRef.current.map((o) => (o.id === id ? { ...o, isFavorite: !o.isFavorite } : o))
+      ),
+    [outfitsRef, commitOutfits]
+  );
+
+  const deleteOutfit = useCallback(
+    (id: string) => {
+      commitOutfits(outfitsRef.current.filter((o) => o.id !== id));
+      pruneDanglingReferences();
+    },
+    [outfitsRef, commitOutfits, pruneDanglingReferences]
+  );
+
+  const addTrip = useCallback(
+    (trip: NewTrip) => {
+      const newTrip = normalizeTrip({
+        ...trip,
+        packItemIds: [],
+        packedItemIds: [],
+        packReminderNotificationId: undefined,
+        id: createId(),
+        createdAt: Date.now(),
+      });
+      commitTrips([newTrip, ...tripsRef.current]);
+      refreshTripReminder(newTrip.id);
+      return newTrip.id;
+    },
+    [tripsRef, commitTrips, refreshTripReminder]
+  );
+
+  const updateTrip = useCallback(
+    (id: string, changes: Partial<Trip>) => {
+      const before = tripsRef.current.find((t) => t.id === id);
+      if (!before) return;
+      if (changes.startDate !== undefined && !isISODate(changes.startDate)) return;
+      const merged = { ...before, ...changes, id: before.id, createdAt: before.createdAt };
+      // Wird der Beginn hinter das bisherige Ende geschoben, wandert das Ende mit.
+      if (changes.endDate === undefined && merged.endDate < merged.startDate) {
+        merged.endDate = merged.startDate;
+      }
+      const after = normalizeTrip(merged);
+      commitTrips(tripsRef.current.map((t) => (t.id === id ? after : t)));
+      if (after.name !== before.name || after.startDate !== before.startDate) {
+        refreshTripReminder(id);
+      }
+    },
+    [tripsRef, commitTrips, refreshTripReminder]
+  );
+
+  const deleteTrip = useCallback(
+    (id: string) => {
+      const target = tripsRef.current.find((t) => t.id === id);
+      if (!target) return;
+      if (target.packReminderNotificationId) {
+        cancelNotification(target.packReminderNotificationId);
+      }
+      commitTrips(tripsRef.current.filter((t) => t.id !== id));
+    },
+    [tripsRef, commitTrips]
+  );
+
+  const updateTripLists = useCallback(
+    (tripId: string, change: (trip: Trip) => Partial<Trip>) => {
+      const knownItemIds = new Set(itemsRef.current.map((it) => it.id));
+      commitTrips(
+        tripsRef.current.map((trip) => {
+          if (trip.id !== tripId) return trip;
+          const next = { ...trip, ...change(trip) };
           return {
-            ...it,
-            inLaundry: nextInLaundry,
-            lastWashedAt: nextInLaundry ? it.lastWashedAt : Date.now(),
+            ...next,
+            packItemIds: [...new Set(next.packItemIds)].filter((id) => knownItemIds.has(id)),
+            packedItemIds: [...new Set(next.packedItemIds)].filter((id) => knownItemIds.has(id)),
           };
         })
       );
     },
-    [items, persistItems]
+    [itemsRef, tripsRef, commitTrips]
   );
 
-  const togglePacked = useCallback(
-    async (id: string) => {
-      persistItems(
-        items.map((it) =>
-          it.id === id ? { ...it, packedForTrip: !it.packedForTrip } : it
-        )
-      );
-    },
-    [items, persistItems]
+  const addItemsToTrip = useCallback(
+    (tripId: string, itemIds: string[]) =>
+      updateTripLists(tripId, (trip) => ({ packItemIds: [...trip.packItemIds, ...itemIds] })),
+    [updateTripLists]
   );
 
-  const addItemsToLaundry = useCallback(
-    async (ids: string[]) => {
-      const idSet = new Set(ids);
-      persistItems(
-        items.map((it) => (idSet.has(it.id) ? { ...it, inLaundry: true } : it))
-      );
-    },
-    [items, persistItems]
+  const removeItemFromTrip = useCallback(
+    (tripId: string, itemId: string) =>
+      updateTripLists(tripId, (trip) => ({
+        packItemIds: trip.packItemIds.filter((id) => id !== itemId),
+        packedItemIds: trip.packedItemIds.filter((id) => id !== itemId),
+      })),
+    [updateTripLists]
   );
 
-  const addItemsToVacation = useCallback(
-    async (ids: string[]) => {
-      const idSet = new Set(ids);
-      persistItems(
-        items.map((it) => (idSet.has(it.id) ? { ...it, packedForTrip: true } : it))
-      );
-    },
-    [items, persistItems]
-  );
-
-  const addOutfit = useCallback(
-    async (itemIds: string[], name?: string) => {
-      const newOutfit: Outfit = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        name,
-        itemIds,
-        isFavorite: false,
-        createdAt: Date.now(),
-      };
-      persistOutfits([newOutfit, ...outfits]);
-      return newOutfit.id;
-    },
-    [outfits, persistOutfits]
-  );
-
-  const addOutfits = useCallback(
-    async (newOutfitsData: { itemIds: string[]; name?: string }[]) => {
-      const newOutfits: Outfit[] = newOutfitsData.map((data) => ({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        name: data.name,
-        itemIds: data.itemIds,
-        isFavorite: false,
-        createdAt: Date.now(),
+  const setItemsPacked = useCallback(
+    (tripId: string, itemIds: string[], packed: boolean) => {
+      const affected = new Set(itemIds);
+      updateTripLists(tripId, (trip) => ({
+        packedItemIds: packed
+          ? [...trip.packedItemIds, ...itemIds]
+          : trip.packedItemIds.filter((id) => !affected.has(id)),
       }));
-      persistOutfits([...newOutfits, ...outfits]);
-      return newOutfits.map((o) => o.id);
     },
-    [outfits, persistOutfits]
-  );
-
-  const toggleFavoriteOutfit = useCallback(
-    async (id: string) => {
-      persistOutfits(
-        outfits.map((o) => (o.id === id ? { ...o, isFavorite: !o.isFavorite } : o))
-      );
-    },
-    [outfits, persistOutfits]
-  );
-
-  const deleteOutfit = useCallback(
-    async (id: string) => {
-      persistOutfits(outfits.filter((o) => o.id !== id));
-    },
-    [outfits, persistOutfits]
-  );
-
-  const addTrip = useCallback(
-    async (trip: NewTrip) => {
-      const newTrip: Trip = {
-        ...trip,
-        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        createdAt: Date.now(),
-      };
-      const notificationId = await schedulePackReminder(newTrip);
-      persistTrips([{ ...newTrip, packReminderNotificationId: notificationId }, ...trips]);
-    },
-    [trips, persistTrips]
-  );
-
-  const updateTrip = useCallback(
-    async (id: string, changes: Partial<Trip>) => {
-      const target = trips.find((t) => t.id === id);
-      let finalChanges = changes;
-      if (target && changes.startDate && changes.startDate !== target.startDate) {
-        if (target.packReminderNotificationId) {
-          await cancelNotification(target.packReminderNotificationId);
-        }
-        const notificationId = await schedulePackReminder({ ...target, ...changes });
-        finalChanges = { ...changes, packReminderNotificationId: notificationId };
-      }
-      persistTrips(trips.map((t) => (t.id === id ? { ...t, ...finalChanges } : t)));
-    },
-    [trips, persistTrips]
-  );
-
-  const deleteTrip = useCallback(
-    async (id: string) => {
-      const target = trips.find((t) => t.id === id);
-      if (target?.packReminderNotificationId) {
-        await cancelNotification(target.packReminderNotificationId);
-      }
-      persistTrips(trips.filter((t) => t.id !== id));
-    },
-    [trips, persistTrips]
+    [updateTripLists]
   );
 
   const logWear = useCallback(
-    async (itemIds: string[], outfitId?: string) => {
+    (itemIds: string[], outfitId?: string, dateISO?: string) => {
+      if (itemIds.length === 0) return;
+      const today = toISODate(new Date());
+      const date = dateISO ?? today;
+      if (!isISODate(date) || date > today) return;
+      // Nachgetragene Tage bekommen die Tagesmitte als Zeitpunkt. So zählen sie für
+      // "zuletzt getragen" und "seit der Wäsche" am richtigen Tag.
+      const wornAt = date === today ? Date.now() : parseISODate(date).setHours(12, 0, 0, 0);
       const newEntry: WearLogEntry = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        date: toISODate(new Date()),
-        itemIds,
+        id: createId(),
+        date,
+        itemIds: [...new Set(itemIds)],
         outfitId,
-        createdAt: Date.now(),
+        createdAt: wornAt,
       };
-      persistWearLog([newEntry, ...wearLog]);
+      commitWearLog([newEntry, ...wearLogRef.current]);
     },
-    [wearLog, persistWearLog]
+    [wearLogRef, commitWearLog]
   );
 
   const deleteWearLogEntry = useCallback(
-    async (id: string) => {
-      persistWearLog(wearLog.filter((entry) => entry.id !== id));
-    },
-    [wearLog, persistWearLog]
+    (id: string) => commitWearLog(wearLogRef.current.filter((entry) => entry.id !== id)),
+    [wearLogRef, commitWearLog]
   );
 
-  const setHomeCity = useCallback(async (city: string) => {
-    setHomeCityState(city);
-    await saveHomeCity(city);
+  const toggleWornOn = useCallback(
+    (dateISO: string, itemIds: string[], outfitId?: string) => {
+      const existing = findWearEntryForDay(wearLogRef.current, dateISO, itemIds, outfitId);
+      if (existing) {
+        deleteWearLogEntry(existing.id);
+        return false;
+      }
+      logWear(itemIds, outfitId, dateISO);
+      return true;
+    },
+    [wearLogRef, deleteWearLogEntry, logWear]
+  );
+
+  const toggleWornToday = useCallback(
+    (itemIds: string[], outfitId?: string) =>
+      toggleWornOn(toISODate(new Date()), itemIds, outfitId),
+    [toggleWornOn]
+  );
+
+  const setNotificationPrefs = useCallback(
+    (changes: Partial<NotificationPrefs>) => {
+      const previous = notificationPrefsRef.current;
+      const next = { ...previous, ...changes };
+      notificationPrefsRef.current = next;
+      setNotificationPrefsState(next);
+      saveNotificationPrefs(next);
+      if (next.tripReminders !== previous.tripReminders) {
+        // Ein- wie Ausschalten läuft über dieselbe Stelle: Sie plant neu oder entfernt nur.
+        for (const trip of tripsRef.current) refreshTripReminder(trip.id);
+      }
+    },
+    [tripsRef, refreshTripReminder]
+  );
+
+  const setHomeCity = useCallback((city: string) => {
+    const cleaned = cleanText(city, LIMITS.city);
+    setHomeCityState(cleaned);
+    saveHomeCity(cleaned);
   }, []);
 
   const addWishlistItem = useCallback(
-    async (item: NewWishlistItem) => {
+    (item: NewWishlistItem) => {
       const newItem: WishlistItem = {
         ...item,
-        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        name: cleanText(item.name, LIMITS.name) || 'Wunsch',
+        id: createId(),
         createdAt: Date.now(),
       };
-      persistWishlist([newItem, ...wishlist]);
+      commitWishlist([newItem, ...wishlistRef.current]);
+      return newItem.id;
     },
-    [wishlist, persistWishlist]
+    [wishlistRef, commitWishlist]
   );
 
   const updateWishlistItem = useCallback(
-    async (id: string, changes: Partial<WishlistItem>) => {
-      persistWishlist(wishlist.map((it) => (it.id === id ? { ...it, ...changes } : it)));
-    },
-    [wishlist, persistWishlist]
+    (id: string, changes: Partial<WishlistItem>) =>
+      commitWishlist(
+        wishlistRef.current.map((it) => {
+          if (it.id !== id) return it;
+          const next = { ...it, ...changes, id: it.id, createdAt: it.createdAt };
+          if ('name' in changes) next.name = cleanText(changes.name, LIMITS.name) || it.name;
+          return next;
+        })
+      ),
+    [wishlistRef, commitWishlist]
   );
 
   const deleteWishlistItem = useCallback(
-    async (id: string) => {
-      const target = wishlist.find((it) => it.id === id);
-      if (target) {
-        deleteImage(target.imageUri);
-      }
-      persistWishlist(wishlist.filter((it) => it.id !== id));
+    (id: string) => {
+      const target = wishlistRef.current.find((it) => it.id === id);
+      if (!target) return;
+      deleteImage(target.imageUri);
+      commitWishlist(wishlistRef.current.filter((it) => it.id !== id));
     },
-    [wishlist, persistWishlist]
+    [wishlistRef, commitWishlist]
   );
 
   const buyWishlistItem = useCallback(
-    async (id: string) => {
-      const target = wishlist.find((it) => it.id === id);
-      if (!target) return;
-      const newImageUri = await copyImagePermanently(target.imageUri);
-      await addItem({
+    (id: string) => {
+      const target = wishlistRef.current.find((it) => it.id === id);
+      if (!target) return null;
+      // Das Foto wandert unverändert mit in den Kleiderschrank - es wird nichts kopiert.
+      const newItemId = addItem({
         name: target.name,
-        imageUri: newImageUri,
+        imageUri: target.imageUri,
         category: target.category ?? 'oberteil',
         colorIds: [],
         styles: [],
         inLaundry: false,
-        packedForTrip: false,
       });
-      deleteImage(target.imageUri);
-      persistWishlist(wishlist.filter((it) => it.id !== id));
+      commitWishlist(wishlistRef.current.filter((it) => it.id !== id));
+      return newItemId;
     },
-    [wishlist, persistWishlist, addItem]
+    [wishlistRef, commitWishlist, addItem]
   );
 
-  const visibleItems = useMemo(() => items.filter((it) => !it.inLaundry), [items]);
-  const laundryItems = useMemo(() => items.filter((it) => it.inLaundry), [items]);
-  const vacationItems = useMemo(() => items.filter((it) => it.packedForTrip), [items]);
+  const replaceAllData = useCallback(
+    async (data: ClosetData & { homeCity: string }) => {
+      await cancelAllNotifications();
+      const repaired = repairReferences(data);
+      commitItems(repaired.items);
+      commitOutfits(repaired.outfits);
+      // Erinnerungs-IDs eines anderen Geräts/Stands sind hier wertlos.
+      commitTrips(repaired.trips.map((t) => ({ ...t, packReminderNotificationId: undefined })));
+      commitWearLog(repaired.wearLog);
+      commitWishlist(repaired.wishlist);
+      const city = cleanText(data.homeCity, LIMITS.city);
+      setHomeCityState(city);
+      saveHomeCity(city);
+      // Kein "Korb ist voll"-Hinweis nur weil ein Backup eingespielt wurde.
+      previousLaundryCount.current = repaired.items.filter((it) => it.inLaundry).length;
+      restoreMissingReminders();
+    },
+    [commitItems, commitOutfits, commitTrips, commitWearLog, commitWishlist, restoreMissingReminders]
+  );
 
-  const notifiedLaundryFullRef = useRef(false);
+  const clearAllData = useCallback(async () => {
+    await cancelAllNotifications();
+    await clearStoredCloset();
+    deleteAllImages();
+    await clearRemoveBgApiKey();
+    await resetNotificationPrefs();
+    notificationPrefsRef.current = DEFAULT_NOTIFICATION_PREFS;
+    setNotificationPrefsState(DEFAULT_NOTIFICATION_PREFS);
+    hydrateItems([]);
+    hydrateOutfits([]);
+    hydrateTrips([]);
+    hydrateWearLog([]);
+    hydrateWishlist([]);
+    setHomeCityState('');
+    previousLaundryCount.current = 0;
+  }, [hydrateItems, hydrateOutfits, hydrateTrips, hydrateWearLog, hydrateWishlist]);
+
+  const itemList = items.value;
+  const outfitList = outfits.value;
+  const tripList = trips.value;
+  const wearEntries = wearLog.value;
+  const visibleItems = useMemo(() => itemList.filter((it) => !it.inLaundry), [itemList]);
+  const laundryItems = useMemo(() => itemList.filter((it) => it.inLaundry), [itemList]);
+  const itemsById = useMemo(() => new Map(itemList.map((it) => [it.id, it])), [itemList]);
+  const outfitsById = useMemo(() => new Map(outfitList.map((o) => [o.id, o])), [outfitList]);
+  const packedItemIds = useMemo(
+    () => getPackedItemIds(tripList, outfitsById, itemsById),
+    [tripList, outfitsById, itemsById]
+  );
+  const wearIndex = useMemo(() => buildWearIndex(itemList, wearEntries), [itemList, wearEntries]);
+
+  // Nur benachrichtigen, wenn der Korb in dieser Sitzung voll WIRD - nicht bei jedem
+  // App-Start, bei dem er bereits voll ist.
+  const laundryCount = laundryItems.length;
   useEffect(() => {
-    if (isLoading) return;
-    if (laundryItems.length >= LAUNDRY_FULL_THRESHOLD) {
-      if (!notifiedLaundryFullRef.current) {
-        notifiedLaundryFullRef.current = true;
-        sendImmediateNotification(
-          'Wäschekorb ist voll 🧺',
-          `${laundryItems.length} Kleidungsstücke warten auf die Wäsche.`
-        );
-      }
-    } else {
-      notifiedLaundryFullRef.current = false;
+    if (status !== 'ready') return;
+    const previous = previousLaundryCount.current;
+    previousLaundryCount.current = laundryCount;
+    if (
+      notificationPrefsRef.current.laundryFull &&
+      previous !== null &&
+      previous < LAUNDRY_FULL_THRESHOLD &&
+      laundryCount >= LAUNDRY_FULL_THRESHOLD
+    ) {
+      sendImmediateNotification(
+        'Wäschekorb ist voll 🧺',
+        `${laundryCount} Kleidungsstücke warten auf die Wäsche.`
+      );
     }
-  }, [laundryItems.length, isLoading]);
+  }, [laundryCount, status]);
 
-  const value: ClosetContextValue = {
-    items,
-    outfits,
-    trips,
-    wearLog,
-    homeCity,
-    isLoading,
-    visibleItems,
-    laundryItems,
-    vacationItems,
-    addItem,
-    updateItem,
-    deleteItem,
-    deleteItems,
-    toggleLaundry,
-    togglePacked,
-    addItemsToLaundry,
-    addItemsToVacation,
-    addOutfit,
-    addOutfits,
-    toggleFavoriteOutfit,
-    deleteOutfit,
-    addTrip,
-    updateTrip,
-    deleteTrip,
-    logWear,
-    deleteWearLogEntry,
-    setHomeCity,
-    wishlist,
-    addWishlistItem,
-    updateWishlistItem,
-    deleteWishlistItem,
-    buyWishlistItem,
-  };
+  const value = useMemo<ClosetContextValue>(
+    () => ({
+      items: itemList,
+      outfits: outfitList,
+      trips: tripList,
+      wearLog: wearEntries,
+      wishlist: wishlist.value,
+      homeCity,
+      status,
+      isLoading: status === 'loading',
+      reload: load,
+      visibleItems,
+      laundryItems,
+      itemsById,
+      outfitsById,
+      packedItemIds,
+      wearIndex,
+      addItem,
+      addItems,
+      updateItem,
+      deleteItem,
+      deleteItems,
+      toggleLaundry,
+      addItemsToLaundry,
+      markItemsWashed,
+      addOutfit,
+      addOutfits,
+      updateOutfit,
+      toggleFavoriteOutfit,
+      deleteOutfit,
+      addTrip,
+      updateTrip,
+      deleteTrip,
+      addItemsToTrip,
+      removeItemFromTrip,
+      setItemsPacked,
+      logWear,
+      deleteWearLogEntry,
+      toggleWornOn,
+      toggleWornToday,
+      notificationPrefs,
+      setNotificationPrefs,
+      setHomeCity,
+      addWishlistItem,
+      updateWishlistItem,
+      deleteWishlistItem,
+      buyWishlistItem,
+      replaceAllData,
+      clearAllData,
+    }),
+    [
+      itemList,
+      outfitList,
+      tripList,
+      wearEntries,
+      wishlist.value,
+      homeCity,
+      status,
+      load,
+      visibleItems,
+      laundryItems,
+      itemsById,
+      outfitsById,
+      packedItemIds,
+      wearIndex,
+      addItem,
+      addItems,
+      updateItem,
+      deleteItem,
+      deleteItems,
+      toggleLaundry,
+      addItemsToLaundry,
+      markItemsWashed,
+      addOutfit,
+      addOutfits,
+      updateOutfit,
+      toggleFavoriteOutfit,
+      deleteOutfit,
+      addTrip,
+      updateTrip,
+      deleteTrip,
+      addItemsToTrip,
+      removeItemFromTrip,
+      setItemsPacked,
+      logWear,
+      deleteWearLogEntry,
+      toggleWornOn,
+      toggleWornToday,
+      notificationPrefs,
+      setNotificationPrefs,
+      setHomeCity,
+      addWishlistItem,
+      updateWishlistItem,
+      deleteWishlistItem,
+      buyWishlistItem,
+      replaceAllData,
+      clearAllData,
+    ]
+  );
 
   return <ClosetContext.Provider value={value}>{children}</ClosetContext.Provider>;
 }

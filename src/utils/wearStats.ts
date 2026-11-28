@@ -71,3 +71,65 @@ export function getLastWornAt(itemId: string, entries: WearLogEntry[]): number |
   }
   return latest;
 }
+
+export interface ItemWearInfo {
+  /** Wie oft das Teil insgesamt getragen wurde. */
+  count: number;
+  lastWornAt: number | null;
+  /** Wie oft das Teil seit der letzten Wäsche (bzw. seit dem Anlegen) getragen wurde. */
+  wearsSinceWash: number;
+}
+
+const NO_WEARS: ItemWearInfo = { count: 0, lastWornAt: null, wearsSinceWash: 0 };
+
+/**
+ * Wertet das Trage-Protokoll in einem Durchlauf für alle Teile aus. Deutlich schneller, als
+ * das Protokoll für jede Karte in der Liste erneut zu durchsuchen.
+ */
+export function buildWearIndex(
+  items: { id: string; createdAt: number; lastWashedAt?: number }[],
+  entries: WearLogEntry[]
+): Map<string, ItemWearInfo> {
+  const index = new Map<string, ItemWearInfo>();
+  const washedSince = new Map<string, number>();
+  for (const item of items) {
+    index.set(item.id, { count: 0, lastWornAt: null, wearsSinceWash: 0 });
+    washedSince.set(item.id, item.lastWashedAt ?? item.createdAt);
+  }
+  for (const entry of entries) {
+    for (const itemId of entry.itemIds) {
+      const info = index.get(itemId);
+      if (!info) continue;
+      info.count += 1;
+      if (info.lastWornAt === null || entry.createdAt > info.lastWornAt) {
+        info.lastWornAt = entry.createdAt;
+      }
+      if (entry.createdAt > (washedSince.get(itemId) ?? 0)) {
+        info.wearsSinceWash += 1;
+      }
+    }
+  }
+  return index;
+}
+
+export function getWearInfo(index: Map<string, ItemWearInfo>, itemId: string): ItemWearInfo {
+  return index.get(itemId) ?? NO_WEARS;
+}
+
+/**
+ * Sucht den Trage-Eintrag eines Tages für genau diese Kombination: bei Outfits über die
+ * Outfit-ID, bei einzelnen Teilen über die exakt gleiche Auswahl ohne Outfit-Bezug.
+ */
+export function findWearEntryForDay(
+  entries: WearLogEntry[],
+  dateISO: string,
+  itemIds: string[],
+  outfitId?: string
+): WearLogEntry | undefined {
+  const wanted = [...itemIds].sort().join('|');
+  return entries.find((entry) => {
+    if (entry.date !== dateISO) return false;
+    if (outfitId) return entry.outfitId === outfitId;
+    return !entry.outfitId && [...entry.itemIds].sort().join('|') === wanted;
+  });
+}

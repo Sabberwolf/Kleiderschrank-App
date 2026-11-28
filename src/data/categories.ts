@@ -1,19 +1,21 @@
 import type { ClothingCategory } from '../types';
+import type { IconName } from '../ui/Icon';
 
 export interface CategoryDef {
   id: ClothingCategory;
   label: string;
-  icon: string;
+  icon: IconName;
 }
 
 export const CATEGORIES: CategoryDef[] = [
-  { id: 'oberteil', label: 'Oberteil', icon: '👕' },
-  { id: 'hose', label: 'Hose', icon: '👖' },
-  { id: 'kleid', label: 'Kleid', icon: '👗' },
-  { id: 'rock', label: 'Rock', icon: '🥻' },
-  { id: 'jacke', label: 'Jacke', icon: '🧥' },
-  { id: 'schuhe', label: 'Schuhe', icon: '👟' },
-  { id: 'accessoire', label: 'Accessoire', icon: '👜' },
+  { id: 'oberteil', label: 'Oberteil', icon: 'shirtOutline' },
+  { id: 'hose', label: 'Hose', icon: 'pants' },
+  { id: 'kleid', label: 'Kleid', icon: 'dress' },
+  { id: 'rock', label: 'Rock', icon: 'skirt' },
+  { id: 'jacke', label: 'Jacke', icon: 'jacket' },
+  { id: 'schuhe', label: 'Schuhe', icon: 'shoe' },
+  { id: 'accessoire', label: 'Accessoire', icon: 'bag' },
+  { id: 'unterwaesche', label: 'Unterwäsche', icon: 'sock' },
 ];
 
 export function getCategoryById(id: ClothingCategory): CategoryDef {
